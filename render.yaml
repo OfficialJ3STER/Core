@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: core
+    runtime: node
+    plan: free
+    region: ohio
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        sync: false

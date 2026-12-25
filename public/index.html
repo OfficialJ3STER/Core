@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Core</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="Core is a 2017-style home page for a game platform, with a top bar, side menu, friends row, rows of sample games with ratings and a friends strip. Search games, open details and save favorites.">
+<style>
+/* Layout: fixed-style portal: top bar, grey side menu, stacked shelves, bottom friends strip */
+:root{color-scheme:light;--bg:#e6e8e7;--panel:#fff;--fg:#1d2222;--muted:#6d7575;--bar:#0b6e6e;--link:#08807f;--side:#f4f5f5;--line:#cfd4d3;--go:#e8761c}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:13px "Source Sans 3","Segoe UI",Helvetica,Arial,sans-serif}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bar);z-index:10}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--go);outline-offset:1px}
+.edge{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bar);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:6px 26px;padding-block:6px}
+.logo{font:900 24px "Trebuchet MS",sans-serif;letter-spacing:3px}
+header nav{display:flex;gap:22px;font-weight:700;font-size:14px}
+#q{flex:1;min-width:140px;max-width:420px;border:0;border-radius:3px;padding:6px 10px;font:inherit;background:#fff;color:#1d2222}
+.coins{margin-left:auto;font-weight:700}
+.shell{display:flex;align-items:flex-start;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+aside{width:170px;flex:none;background:var(--side);border-right:1px solid var(--line);padding:10px;align-self:stretch}
+aside b{display:block;font-size:14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+aside .up{width:100%;margin:10px 0;background:#2e9e45;color:#fff;font-weight:700;border-radius:3px;padding:6px}
+aside li button{width:100%;text-align:left;padding:6px 2px;font-size:14px}
+aside ul{list-style:none;margin:0;padding:0}
+aside [aria-current]{font-weight:700;color:var(--link)}
+.n{float:right;background:var(--bar);color:#fff;border-radius:9px;padding:0 7px;font-size:11px}
+main{flex:1;min-width:0;padding:14px 16px 32px}
+.col{max-width:740px;margin:auto}
+h1{font-size:30px;margin:6px 0 14px}
+.hello{display:flex;gap:14px;align-items:center;margin-bottom:8px}
+.hello canvas{width:88px;height:88px;flex:none;border-radius:50%;background:var(--panel);box-shadow:0 1px 3px #0002}
+.hello strong{display:block;font-size:22px;overflow-wrap:anywhere}
+.hello>div{min-width:0}
+.head{display:flex;justify-content:space-between;align-items:baseline;margin:18px 0 6px}
+h2{font-size:16px;margin:0}
+.head button{color:var(--link)}
+.shelf{background:var(--panel);box-shadow:0 1px 3px #0002;padding:8px;display:grid;gap:12px 8px;grid-template-columns:repeat(5,minmax(0,1fr))}
+.shelf.friends{display:flex;overflow-x:auto;gap:12px}
+.friend{flex:none;width:68px;text-align:center}
+.friend canvas{width:62px;height:62px;border-radius:50%;background:#eef1f1;display:block;margin:0 auto 4px}
+.friend span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.on::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#2bb24c;margin-right:4px}
+.card{text-align:left;min-width:0}
+.card canvas{width:100%;aspect-ratio:1;display:block}
+.card b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+.card span{display:block;color:var(--muted);font-size:11px}
+.card:hover b{color:var(--link)}
+.empty{grid-column:1/-1;color:var(--muted);margin:8px}
+.note{color:var(--muted);margin-top:18px}
+dialog{width:min(420px,92vw);padding:0;border:0;background:var(--panel);color:var(--fg);box-shadow:0 8px 40px #0006}
+dialog::backdrop{background:#0008}
+dialog canvas{width:100%;display:block}
+#authForm input{font:inherit;width:100%;padding:8px;border:1px solid var(--line);border-radius:3px}
+dialog div{padding:16px}
+.btn{background:var(--go);color:#fff;font-weight:700;border-radius:3px;padding:7px 20px;margin-right:6px}
+.btn.alt{background:var(--muted)}
+@media(max-width:700px){aside{display:none}.shelf{grid-template-columns:repeat(3,minmax(0,1fr))}header nav{order:5;width:100%}}
+</style>
+</head>
+<body>
+<header class="edge">
+<span class="logo">CORE</span>
+<nav><button data-v="home">Games</button><button data-soon="Shop">Shop</button><button data-soon="Create">Create</button><button data-soon="Bits">Bits</button></nav>
+<input id="q" type="search" placeholder="Search" aria-label="Search games">
+<span class="coins">◆ 0 Bits</span><button id="auth">Log in / Sign up</button>
+</header>
+<div class="shell">
+<aside><b class="uname">Guest</b><button class="up" data-soon="Core Plus">Upgrade Now</button>
+<ul>
+<li><button data-v="home" aria-current="page">Home</button></li>
+<li><button data-v="fav">Favorites</button></li>
+<li><button data-soon="Profile">Profile</button></li>
+<li><button data-soon="Messages">Messages</button></li>
+<li><button data-soon="Friends">Friends <span class="n">8</span></button></li>
+<li><button data-soon="Character">Character</button></li>
+<li><button data-soon="Inventory">Inventory</button></li>
+<li><button data-soon="Trade">Trade</button></li>
+<li><button data-soon="Groups">Groups</button></li>
+<li><button data-soon="Blog">Blog</button></li>
+</ul></aside>
+<main><div class="col">
+<div class="hello" id="hello"><canvas id="me" width="64" height="64" aria-label="Your avatar" role="img"></canvas><div><strong>Hello, <span class="uname">Guest</span></strong>
+</div></div>
+<h1 id="title">Home</h1>
+<div id="friendsBox"><div class="head"><h2>My Friends (8)</h2><button data-soon="Friends">See All ▸</button></div><div class="shelf friends" id="friends"></div></div>
+<div id="shelves"></div>
+<p class="note" id="status" role="status">Sample games and friends. Nothing is playable yet.</p>
+</div></main>
+</div>
+<dialog id="authDlg" aria-label="Log in or sign up"><div><form id="authForm">
+<h2>Join Core</h2><p><input id="u" placeholder="Username" autocomplete="username" required></p>
+<p><input id="p" type="password" placeholder="Password" autocomplete="current-password" required></p>
+<button class="btn" value="login">Log in</button><button class="btn" value="signup">Sign up</button><button type="button" class="btn alt" id="authClose">Close</button>
+<p id="authMsg" role="alert"></p></form></div></dialog>
+<dialog id="dlg" aria-labelledby="dName"><canvas id="dArt" width="420" height="220"></canvas><div>
+<h2 id="dName"></h2><p id="dDesc"></p>
+<button class="btn" id="play">Play</button><button class="btn alt" id="fav"></button><button class="btn alt" id="close">Close</button>
+<p id="msg" role="status"></p></div></dialog>
+<script>
+const G=[["Sky Forge",250,88,"Build floating islands and defend your forge from storms."],
+["Lava Leap",12,76,"Jump across sinking rocks before the lava rises."],
+["Burger Rush",38,92,"Grow one grill into a busy diner."],
+["Night Shift Museum",265,84,"Solve puzzles while the exhibits move after dark."],
+["Turbo Canyon",22,81,"Drift through red-rock canyons."],
+["Critter Grove",130,90,"Adopt odd creatures and decorate your treehouse."],
+["Deep Dive",195,87,"Pilot a mini submarine and map the trench."],
+["Block Bakery",330,79,"Bake and sell your way to the biggest shop in town."],
+["Frost Run",210,83,"Sled down an icy mountain and dodge pines."],
+["Tower Trouble",285,71,"Climb a tower where the floors keep changing."],
+["Harbor Life",175,86,"Run a fishing boat or the lighthouse."],
+["Brick Town",48,89,"Claim a plot and design a neighborhood."],
+["Comet Clash",235,82,"Team battles on a tumbling comet."],
+["Mushroom Maze",0,91,"Find your way out before the lights fade."],
+["Paint Wars",305,85,"Cover the arena in your team's color."]];
+const F=["PixelPip","mossy_fox","Juno77","TacoWizard","nebula_nat","kiwi_byte","OrbitOtto","sunnydaze"];
+const $=id=>document.getElementById(id);
+let favs=[],user=null;
+let view="home",cur=0;
+function art(c,i){
+  const x=c.getContext('2d'),w=c.width,h=c.height,hue=G[i][1];
+  let s=i*97+13;const r=()=>(s=(s*16807)%2147483647)/2147483647;
+  const g=x.createLinearGradient(0,0,0,h);g.addColorStop(0,`hsl(${hue} 70% 35%)`);g.addColorStop(1,`hsl(${(hue+50)%360} 80% 70%)`);
+  x.fillStyle=g;x.fillRect(0,0,w,h);
+  x.fillStyle=`hsl(${(hue+180)%360} 90% 72%)`;x.beginPath();x.arc(w*(.2+r()*.6),h*.2,h*.1,0,7);x.fill();
+  for(let layer=0;layer<3;layer++){
+    x.fillStyle=`hsl(${(hue+layer*15)%360} 50% ${48-layer*13}%)`;
+    const n=5+layer*2,bw=w/n;
+    for(let k=0;k<n;k++){const bh=h*(.12+r()*.3)+(2-layer)*h*.14;x.fillRect(k*bw,h-bh,bw+1,bh)}
+  }
+  x.fillStyle="#fff";x.font=`900 ${Math.min(w,h)*.13}px Trebuchet MS,sans-serif`;x.textAlign="center";
+  x.shadowColor="#000a";x.shadowBlur=6;
+  G[i][0].toUpperCase().split(" ").forEach((t,k,a)=>x.fillText(t,w/2,h*.55+(k-(a.length-1)/2)*h*.15,w*.92));
+  x.shadowBlur=0;
+}
+function face(c,i){
+  const x=c.getContext('2d'),hue=(i*83+20)%360;
+  x.fillStyle=`hsl(${hue} 65% 55%)`;
+  x.beginPath();if(i%2){x.moveTo(10,30);x.lineTo(20,5);x.lineTo(32,24);x.lineTo(44,5);x.lineTo(54,30)}x.arc(32,38,22,0,7);x.fill();
+  x.fillStyle="#fff";[23,41].forEach(a=>{x.beginPath();x.arc(a,34,6,0,7);x.fill()});
+  x.fillStyle="#1d2222";[24,40].forEach(a=>{x.beginPath();x.arc(a,35,3,0,7);x.fill()});
+  x.fillRect(26,48,12,3);
+}
+function friend(n,i){
+  const d=document.createElement('div');d.className='friend';
+  d.innerHTML=`<canvas width="64" height="64" aria-hidden="true"></canvas><span class="${i%3===2?'':'on'}">${n}</span>`;
+  face(d.firstChild,i);return d;
+}
+function card(i){
+  const b=document.createElement('button');b.className='card';
+  b.innerHTML=`<canvas width="200" height="200" aria-hidden="true"></canvas><b>${G[i][0]}</b><span>👍 ${G[i][2]}% rating</span>`;
+  art(b.firstChild,i);b.onclick=()=>open(i);return b;
+}
+function shelf(name,ids,empty){
+  const s=document.createElement('section');
+  s.innerHTML=`<div class="head"><h2>${name}</h2></div><div class="shelf"></div>`;
+  if(ids.length)s.lastChild.append(...ids.map(card));else s.lastChild.innerHTML=`<p class="empty">${empty}</p>`;
+  return s;
+}
+function render(){
+  const q=$('q').value.trim().toLowerCase(),all=G.map((g,i)=>i);
+  $('hello').hidden=!!q||view!=="home";
+  $('friendsBox').hidden=!!q||view!=="home";
+  $('title').textContent=q?"Search":view==="fav"?"Favorites":"Home";
+  $('shelves').replaceChildren(...(q?[shelf("Results",all.filter(i=>G[i][0].toLowerCase().includes(q)),"No games match. Try another name.")]
+    :view==="fav"?[shelf("Your favorites",all.filter(i=>favs.includes(i)),"No favorites yet. Open a game and press Favorite.")]
+    :[shelf("Continue",[0,1,2,3,4]),shelf("Recommended For You",all.slice(5))]));
+}
+function favLabel(){$('fav').textContent=favs.includes(cur)?"Unfavorite":"Favorite"}
+function open(i){cur=i;art($('dArt'),i);$('dName').textContent=G[i][0];$('dDesc').textContent=G[i][3];$('msg').textContent="";favLabel();$('dlg').showModal()}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;$('q').value="";
+  document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));render();scrollTo(0,0)});
+document.querySelectorAll('[data-soon]').forEach(b=>b.onclick=()=>{$('status').textContent=b.dataset.soon+" isn't built yet.";$('status').scrollIntoView({block:"center"})});
+$('q').oninput=render;
+$('play').onclick=()=>$('msg').textContent="This game isn't playable yet.";
+$('close').onclick=()=>$('dlg').close();
+async function api(url,method,body){
+  const r=await fetch(url,{method:method||'GET',headers:body?{'Content-Type':'application/json'}:{},body:body&&JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(d.error||"Something went wrong. Try again.");
+  return d;
+}
+$('fav').onclick=async()=>{
+  if(!user){$('dlg').close();return openAuth()}
+  try{favs=(await api('/api/favorites/'+cur,'PUT',{on:!favs.includes(cur)})).favorites;favLabel();render()}
+  catch(e){$('msg').textContent=e.message}
+};
+function signedIn(d){
+  user=d.username;favs=d.favorites;
+  document.querySelectorAll('.uname').forEach(e=>e.textContent=user||"Guest");
+  $('auth').textContent=user?"Log out":"Log in / Sign up";render();
+}
+function openAuth(){$('authMsg').textContent="";$('authDlg').showModal()}
+$('auth').onclick=async()=>{
+  if(!user)return openAuth();
+  try{await api('/api/logout','POST');signedIn({username:null,favorites:[]})}catch(e){$('status').textContent=e.message}
+};
+$('authForm').onsubmit=async e=>{
+  e.preventDefault();
+  const path=e.submitter&&e.submitter.value==="signup"?'/api/signup':'/api/login';
+  try{signedIn(await api(path,'POST',{username:$('u').value.trim(),password:$('p').value}));$('authForm').reset();$('authDlg').close()}
+  catch(x){$('authMsg').textContent=x.message}
+};
+$('authClose').onclick=()=>$('authDlg').close();
+api('/api/me').then(signedIn).catch(e=>$('status').textContent=e.message);
+face($('me'),5);
+$('friends').append(...F.map(friend));render();
+</script>
+</body>
+</html>
