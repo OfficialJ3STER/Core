@@ -55,7 +55,14 @@ h2{font-size:16px;margin:0}
 dialog{width:min(420px,92vw);padding:0;border:0;background:var(--panel);color:var(--fg);box-shadow:0 8px 40px #0006}
 dialog::backdrop{background:#0008}
 dialog canvas{width:100%;display:block}
+#gate{min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--bar)}
+#authForm{display:grid;gap:8px;width:min(340px,100%);background:var(--panel);padding:24px;border-radius:4px}
+#authForm .logo{color:var(--bar);text-align:center}
+#authForm h1{font-size:20px;margin:0;text-align:center}
 #authForm input{font:inherit;width:100%;padding:8px;border:1px solid var(--line);border-radius:3px}
+#authForm .btn{margin:0;padding:9px}
+#authForm small{color:var(--muted)}
+#authMsg{color:#b3261e;margin:0}
 dialog div{padding:16px}
 .btn{background:var(--go);color:#fff;font-weight:700;border-radius:3px;padding:7px 20px;margin-right:6px}
 .btn.alt{background:var(--muted)}
@@ -63,11 +70,19 @@ dialog div{padding:16px}
 </style>
 </head>
 <body>
+<div id="gate" hidden><form id="authForm">
+<span class="logo">CORE</span><h1>Log in or sign up</h1>
+<label for="u">Username</label><input id="u" autocomplete="username" maxlength="20" required>
+<label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>
+<small>New here? Pick a username (3 to 20 letters, numbers or _) and a password of 8 or more characters, then press Sign up.</small>
+<button class="btn" value="login">Log in</button><button class="btn alt" value="signup">Sign up</button>
+<p id="authMsg" role="alert"></p></form></div>
+<div id="app" hidden>
 <header class="edge">
 <span class="logo">CORE</span>
 <nav><button data-v="home">Games</button><button data-soon="Shop">Shop</button><button data-soon="Create">Create</button><button data-soon="Bits">Bits</button></nav>
 <input id="q" type="search" placeholder="Search" aria-label="Search games">
-<span class="coins">◆ 0 Bits</span><button id="auth">Log in / Sign up</button>
+<span class="coins">◆ 0 Bits</span><button id="auth">Log out</button>
 </header>
 <div class="shell">
 <aside><b class="uname">Guest</b><button class="up" data-soon="Core Plus">Upgrade Now</button>
@@ -92,11 +107,8 @@ dialog div{padding:16px}
 <p class="note" id="status" role="status">Sample games and friends. Nothing is playable yet.</p>
 </div></main>
 </div>
-<dialog id="authDlg" aria-label="Log in or sign up"><div><form id="authForm">
-<h2>Join Core</h2><p><input id="u" placeholder="Username" autocomplete="username" required></p>
-<p><input id="p" type="password" placeholder="Password" autocomplete="current-password" required></p>
-<button class="btn" value="login">Log in</button><button class="btn" value="signup">Sign up</button><button type="button" class="btn alt" id="authClose">Close</button>
-<p id="authMsg" role="alert"></p></form></div></dialog>
+
+</div>
 <dialog id="dlg" aria-labelledby="dName"><canvas id="dArt" width="420" height="220"></canvas><div>
 <h2 id="dName"></h2><p id="dDesc"></p>
 <button class="btn" id="play">Play</button><button class="btn alt" id="fav"></button><button class="btn alt" id="close">Close</button>
@@ -185,28 +197,26 @@ async function api(url,method,body){
   return d;
 }
 $('fav').onclick=async()=>{
-  if(!user){$('dlg').close();return openAuth()}
+  if(!user)return signedIn({username:null,favorites:[]});
   try{favs=(await api('/api/favorites/'+cur,'PUT',{on:!favs.includes(cur)})).favorites;favLabel();render()}
   catch(e){$('msg').textContent=e.message}
 };
 function signedIn(d){
   user=d.username;favs=d.favorites;
   document.querySelectorAll('.uname').forEach(e=>e.textContent=user||"Guest");
-  $('auth').textContent=user?"Log out":"Log in / Sign up";render();
+  $('gate').hidden=!!user;$('app').hidden=!user;
+  if(!user)$('dlg').close();render();
 }
-function openAuth(){$('authMsg').textContent="";$('authDlg').showModal()}
 $('auth').onclick=async()=>{
-  if(!user)return openAuth();
   try{await api('/api/logout','POST');signedIn({username:null,favorites:[]})}catch(e){$('status').textContent=e.message}
 };
 $('authForm').onsubmit=async e=>{
   e.preventDefault();
   const path=e.submitter&&e.submitter.value==="signup"?'/api/signup':'/api/login';
-  try{signedIn(await api(path,'POST',{username:$('u').value.trim(),password:$('p').value}));$('authForm').reset();$('authDlg').close()}
+  try{signedIn(await api(path,'POST',{username:$('u').value.trim(),password:$('p').value}));$('authForm').reset();$('authMsg').textContent="";view="home"}
   catch(x){$('authMsg').textContent=x.message}
 };
-$('authClose').onclick=()=>$('authDlg').close();
-api('/api/me').then(signedIn).catch(e=>$('status').textContent=e.message);
+api('/api/me').then(signedIn).catch(e=>{$('gate').hidden=false;$('authMsg').textContent=e.message});
 face($('me'),5);
 $('friends').append(...F.map(friend));render();
 </script>
