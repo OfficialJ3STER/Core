@@ -24,10 +24,8 @@ async function startSession(req, res, user) {
   const t = crypto.randomBytes(32).toString('hex');
   await pool.query(`INSERT INTO sessions VALUES ($1,$2,now()+interval '30 days')`, [sha(t), user.id]);
   res.setHeader('Set-Cookie', cookie(req, t, 30 * 86400));
-  res.json({ username: user.username, favorites: await favorites(user.id) });
+  res.json({ username: user.username });
 }
-const favorites = async id =>
-  (await pool.query('SELECT game_id FROM favorites WHERE user_id=$1', [id])).rows.map(r => r.game_id);
 async function currentUser(req) {
   const t = token(req);
   if (!t) return null;
@@ -80,18 +78,50 @@ app.post('/api/logout', wrap(async (req, res) => {
 
 app.get('/api/me', wrap(async (req, res) => {
   const u = await currentUser(req);
-  res.json(u ? { username: u.username, favorites: await favorites(u.id) } : { username: null, favorites: [] });
+  res.json({ username: u ? u.username : null });
 }));
 
-app.put('/api/favorites/:id', wrap(async (req, res) => {
+// Friends
+const signedIn = fn => wrap(async (req, res) => {
   const u = await currentUser(req);
-  if (!u) return res.status(401).json({ error: 'Log in to save favorites.' });
-  const id = Number(req.params.id);
-  if (!Number.isInteger(id) || id < 0 || id > 14) return res.status(400).json({ error: 'Unknown game.' });
-  await pool.query(req.body && req.body.on
-    ? 'INSERT INTO favorites VALUES ($1,$2) ON CONFLICT DO NOTHING'
-    : 'DELETE FROM favorites WHERE user_id=$1 AND game_id=$2', [u.id, id]);
-  res.json({ favorites: await favorites(u.id) });
+  if (!u) return res.status(401).json({ error: 'Log in first.' });
+  await fn(req, res, u);
+});
+const findUser = async name =>
+  (await pool.query('SELECT id,username FROM users WHERE lower(username)=lower($1)', [String(name || '')])).rows[0];
+const PAIR = '((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1))';
+
+app.get('/api/friends', signedIn(async (req, res, me) => {
+  const { rows } = await pool.query(
+    `SELECT u.username, f.accepted, f.requester_id=$1 AS sent FROM friendships f
+     JOIN users u ON u.id = CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END
+     WHERE $1 IN (f.requester_id, f.addressee_id) ORDER BY lower(u.username)`, [me.id]);
+  res.json({
+    friends: rows.filter(r => r.accepted).map(r => r.username),
+    incoming: rows.filter(r => !r.accepted && !r.sent).map(r => r.username),
+    outgoing: rows.filter(r => !r.accepted && r.sent).map(r => r.username)
+  });
+}));
+
+// Send a request. If they already asked you, this accepts it.
+app.post('/api/friends/:name', signedIn(async (req, res, me) => {
+  const other = await findUser(req.params.name);
+  if (!other) return res.status(404).json({ error: 'No player has that username.' });
+  if (other.id === me.id) return res.status(400).json({ error: "You can't add yourself." });
+  const accepted = await pool.query(
+    'UPDATE friendships SET accepted=true WHERE requester_id=$1 AND addressee_id=$2 AND NOT accepted', [other.id, me.id]);
+  if (accepted.rowCount) return res.json({ message: `You and ${other.username} are now friends.` });
+  const added = await pool.query(
+    'INSERT INTO friendships (requester_id,addressee_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [me.id, other.id]);
+  if (added.rowCount) return res.json({ message: `Request sent to ${other.username}.` });
+  res.status(409).json({ error: `You already added ${other.username}.` });
+}));
+
+// Remove a friend, decline a request or cancel one you sent
+app.delete('/api/friends/:name', signedIn(async (req, res, me) => {
+  const other = await findUser(req.params.name);
+  if (other) await pool.query(`DELETE FROM friendships WHERE ${PAIR}`, [me.id, other.id]);
+  res.json({});
 }));
 
 app.use((err, req, res, next) => {

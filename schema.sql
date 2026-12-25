@@ -15,3 +15,11 @@ CREATE TABLE IF NOT EXISTS favorites (
   game_id int NOT NULL,
   PRIMARY KEY (user_id, game_id)
 );
+CREATE TABLE IF NOT EXISTS friendships (
+  requester_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  addressee_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  accepted boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (requester_id, addressee_id),
+  CHECK (requester_id <> addressee_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS friendships_pair ON friendships (LEAST(requester_id,addressee_id), GREATEST(requester_id,addressee_id));
