@@ -74,6 +74,10 @@ dialog div{padding:16px}
 .box{display:block}
 #addForm{display:flex;gap:8px}
 #addForm input{font:inherit;flex:1;min-width:0;padding:7px;border:1px solid var(--line);border-radius:3px}
+.set input{font:inherit;flex:1;min-width:150px;padding:7px;border:1px solid var(--line);border-radius:3px}
+.swatch{width:34px;height:34px;border-radius:50%}
+.swatch[aria-pressed="true"]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--fg)}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14191a;--panel:#1f2627;--fg:#e8eeee;--muted:#9aa6a6;--side:#1a2021;--line:#354041;--link:#5fd0cf}
 </style>
 </head>
 <body>
@@ -87,7 +91,7 @@ dialog div{padding:16px}
 <div id="app" hidden>
 <header class="edge">
 <span class="logo">CORE</span>
-<nav><button data-v="home">Games</button><button data-v="friends">Friends</button></nav>
+<nav><button data-v="home">Games</button><button data-v="friends">Friends</button><button data-v="settings">Settings</button></nav>
 <span class="coins">◆ 0 Bits</span><button id="auth">Log out</button>
 </header>
 <div class="shell">
@@ -95,6 +99,7 @@ dialog div{padding:16px}
 <ul>
 <li><button data-v="home">Home</button></li>
 <li><button data-v="friends">Friends <span class="n" id="badge" hidden></span></button></li>
+<li><button data-v="settings">Settings</button></li>
 </ul></aside>
 <main><div class="col">
 <div id="homeView">
@@ -107,6 +112,19 @@ dialog div{padding:16px}
 <h1>Friends</h1>
 <form id="addForm"><input id="addName" placeholder="Enter a username" aria-label="Friend's username" maxlength="20" required><button class="btn">Add friend</button></form>
 <div id="lists"></div>
+</div>
+<div id="settingsView" hidden>
+<h1>Settings</h1>
+<div class="head"><h2>Avatar color</h2></div><div class="row" id="colors"></div>
+<div class="head"><h2>Username</h2></div>
+<form class="row set" id="nameForm"><input id="newName" maxlength="20" aria-label="New username" required><button class="btn">Save username</button></form>
+<div class="head"><h2>Password</h2></div>
+<form class="row set" id="passForm"><input id="oldPass" type="password" placeholder="Current password" aria-label="Current password" autocomplete="current-password" required><input id="newPass" type="password" placeholder="New password" aria-label="New password" autocomplete="new-password" required><button class="btn">Change password</button></form>
+<div class="head"><h2>Privacy and display</h2></div>
+<div class="row"><label><input type="checkbox" id="allow"> Let people send me friend requests</label></div>
+<div class="row"><label><input type="checkbox" id="dark"> Dark mode</label></div>
+<div class="head"><h2>Delete account</h2></div>
+<form class="row set" id="delForm"><input id="delPass" type="password" placeholder="Your password" aria-label="Password to delete account" required><button class="btn alt">Delete account</button></form>
 </div>
 <p class="note" id="status" role="status"></p>
 </div></main>
@@ -122,16 +140,16 @@ async function api(url,method,body){
   if(!r.ok)throw new Error(d.error||"Something went wrong. Try again.");
   return d;
 }
-function face(c,name){
+function face(c,name,color){
   const x=c.getContext('2d');let n=0;for(const ch of name.toLowerCase())n=(n*31+ch.charCodeAt(0))%3600;
-  x.fillStyle=`hsl(${n%360} 65% 55%)`;
+  x.clearRect(0,0,64,64);x.fillStyle=`hsl(${color??n%360} 65% 55%)`;
   x.beginPath();if(n%2){x.moveTo(10,30);x.lineTo(20,5);x.lineTo(32,24);x.lineTo(44,5);x.lineTo(54,30)}x.arc(32,38,22,0,7);x.fill();
   x.fillStyle="#fff";[23,41].forEach(a=>{x.beginPath();x.arc(a,34,6,0,7);x.fill()});
   x.fillStyle="#1d2222";[24,40].forEach(a=>{x.beginPath();x.arc(a,35,3,0,7);x.fill()});
   x.fillRect(26,48,12,3);
 }
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
-function avatar(name){const c=el('canvas');c.width=c.height=64;face(c,name);return c}
+function avatar(name){const c=el('canvas');c.width=c.height=64;face(c,name,data.colors&&data.colors[name]);return c}
 async function act(name,method){
   try{const d=await api('/api/friends/'+encodeURIComponent(name),method);$('status').textContent=d.message||"";await load();return true}
   catch(e){$('status').textContent=e.message;return false}
@@ -147,7 +165,7 @@ function list(title,names,buttons,empty){
   return s;
 }
 function render(){
-  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";
+  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;
@@ -170,9 +188,37 @@ function signedIn(d){
   user=d.username;data={friends:[],incoming:[],outgoing:[]};last="";view="home";
   $('gate').hidden=!!user;$('app').hidden=!user;$('status').textContent="";
   if(!user)return;
-  document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
-  face($('me'),user);render();refresh();
+  sure=false;['passForm','delForm','addForm'].forEach(f=>$(f).reset());
+  applyMe(d);render();refresh();
 }
+let me={};
+function applyMe(d){
+  me=d;user=d.username;
+  document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
+  face($('me'),user,d.color);$('newName').value=user;$('allow').checked=d.allowRequests;
+  document.querySelectorAll('#colors button').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.c)===d.color));
+}
+async function save(url,method,body,done){
+  try{const d=await api(url,method,body);$('status').textContent=done;return d}
+  catch(e){$('status').textContent=e.message}
+}
+const setting=async(body,done)=>{const d=await save('/api/settings','PATCH',body,done);if(d)applyMe(d);else applyMe(me)};
+[["Red",0],["Orange",30],["Yellow",50],["Green",130],["Teal",180],["Blue",220],["Purple",270],["Pink",320]].forEach(([n,c])=>{
+  const b=el('button','swatch');b.type='button';b.dataset.c=c;b.style.background=`hsl(${c} 65% 55%)`;b.setAttribute('aria-label',n);
+  b.onclick=()=>setting({color:c},"Avatar color saved.");$('colors').append(b);
+});
+$('nameForm').onsubmit=e=>{e.preventDefault();setting({username:$('newName').value.trim()},"Username saved. Use it next time you log in.")};
+$('allow').onchange=()=>setting({allowRequests:$('allow').checked},"Privacy setting saved.");
+$('passForm').onsubmit=async e=>{e.preventDefault();if(await save('/api/password','POST',{password:$('oldPass').value,newPassword:$('newPass').value},"Password changed."))$('passForm').reset()};
+let sure=false;
+$('delForm').onsubmit=async e=>{e.preventDefault();
+  if(!sure){sure=true;$('status').textContent="This can't be undone. Press Delete account again to confirm.";return}
+  sure=false;if(await save('/api/account','DELETE',{password:$('delPass').value},"")){$('delForm').reset();signedIn({username:null})}
+};
+function theme(on){on?document.documentElement.dataset.theme="dark":delete document.documentElement.dataset.theme;$('dark').checked=on}
+let dark=false;try{dark=localStorage.getItem('core-dark')==="1"}catch(e){}
+theme(dark);
+$('dark').onchange=()=>{theme($('dark').checked);try{localStorage.setItem('core-dark',$('dark').checked?"1":"0")}catch(e){}};
 document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;$('status').textContent="";render();refresh();scrollTo(0,0)});
 $('addForm').onsubmit=async e=>{e.preventDefault();const n=$('addName').value.trim();if(n&&await act(n,'POST'))$('addName').value=""};
 $('auth').onclick=async()=>{try{await api('/api/logout','POST');signedIn({username:null})}catch(e){$('status').textContent=e.message}};

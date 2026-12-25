@@ -20,17 +20,21 @@ const token = req => (/(?:^|; )core_session=([a-f0-9]{64})/.exec(req.headers.coo
 const cookie = (req, value, age) =>
   `core_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${req.secure ? '; Secure' : ''}`;
 
+const profile = u => ({ username: u.username, color: u.color, allowRequests: u.allow_requests });
+const goodName = n => typeof n === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(n);
+const goodPassword = p => typeof p === 'string' && p.length >= 8 && Buffer.byteLength(p) <= 72;
+
 async function startSession(req, res, user) {
   const t = crypto.randomBytes(32).toString('hex');
   await pool.query(`INSERT INTO sessions VALUES ($1,$2,now()+interval '30 days')`, [sha(t), user.id]);
   res.setHeader('Set-Cookie', cookie(req, t, 30 * 86400));
-  res.json({ username: user.username });
+  res.json(profile(user));
 }
 async function currentUser(req) {
   const t = token(req);
   if (!t) return null;
   const r = await pool.query(
-    'SELECT u.id,u.username FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()', [sha(t)]);
+    'SELECT u.id,u.username,u.color,u.allow_requests,u.password_hash FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()', [sha(t)]);
   return r.rows[0] || null;
 }
 
@@ -46,13 +50,13 @@ function limit(req, res, next) {
 
 app.post('/api/signup', limit, wrap(async (req, res) => {
   const { username, password } = req.body || {};
-  if (typeof username !== 'string' || !/^[A-Za-z0-9_]{3,20}$/.test(username))
+  if (!goodName(username))
     return res.status(400).json({ error: 'Usernames are 3 to 20 letters, numbers or _.' });
-  if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72)
+  if (!goodPassword(password))
     return res.status(400).json({ error: 'Passwords need 8 to 72 characters.' });
   const hash = await bcrypt.hash(password, 12);
   try {
-    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username', [username, hash]);
+    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username,color,allow_requests', [username, hash]);
     await startSession(req, res, r.rows[0]);
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
@@ -78,7 +82,7 @@ app.post('/api/logout', wrap(async (req, res) => {
 
 app.get('/api/me', wrap(async (req, res) => {
   const u = await currentUser(req);
-  res.json({ username: u ? u.username : null });
+  res.json(u ? profile(u) : { username: null });
 }));
 
 // Friends
@@ -88,18 +92,19 @@ const signedIn = fn => wrap(async (req, res) => {
   await fn(req, res, u);
 });
 const findUser = async name =>
-  (await pool.query('SELECT id,username FROM users WHERE lower(username)=lower($1)', [String(name || '')])).rows[0];
+  (await pool.query('SELECT id,username,allow_requests FROM users WHERE lower(username)=lower($1)', [String(name || '')])).rows[0];
 const PAIR = '((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND addressee_id=$1))';
 
 app.get('/api/friends', signedIn(async (req, res, me) => {
   const { rows } = await pool.query(
-    `SELECT u.username, f.accepted, f.requester_id=$1 AS sent FROM friendships f
+    `SELECT u.username, u.color, f.accepted, f.requester_id=$1 AS sent FROM friendships f
      JOIN users u ON u.id = CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END
      WHERE $1 IN (f.requester_id, f.addressee_id) ORDER BY lower(u.username)`, [me.id]);
   res.json({
     friends: rows.filter(r => r.accepted).map(r => r.username),
     incoming: rows.filter(r => !r.accepted && !r.sent).map(r => r.username),
-    outgoing: rows.filter(r => !r.accepted && r.sent).map(r => r.username)
+    outgoing: rows.filter(r => !r.accepted && r.sent).map(r => r.username),
+    colors: Object.fromEntries(rows.map(r => [r.username, r.color]))
   });
 }));
 
@@ -111,6 +116,9 @@ app.post('/api/friends/:name', signedIn(async (req, res, me) => {
   const accepted = await pool.query(
     'UPDATE friendships SET accepted=true WHERE requester_id=$1 AND addressee_id=$2 AND NOT accepted', [other.id, me.id]);
   if (accepted.rowCount) return res.json({ message: `You and ${other.username} are now friends.` });
+  const linked = await pool.query(`SELECT 1 FROM friendships WHERE ${PAIR}`, [me.id, other.id]);
+  if (!linked.rowCount && !other.allow_requests)
+    return res.status(403).json({ error: `${other.username} isn't taking friend requests.` });
   const added = await pool.query(
     'INSERT INTO friendships (requester_id,addressee_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [me.id, other.id]);
   if (added.rowCount) return res.json({ message: `Request sent to ${other.username}.` });
@@ -121,6 +129,45 @@ app.post('/api/friends/:name', signedIn(async (req, res, me) => {
 app.delete('/api/friends/:name', signedIn(async (req, res, me) => {
   const other = await findUser(req.params.name);
   if (other) await pool.query(`DELETE FROM friendships WHERE ${PAIR}`, [me.id, other.id]);
+  res.json({});
+}));
+
+// Settings
+const passwordMatches = (req, me) => bcrypt.compare(String((req.body || {}).password || ''), me.password_hash);
+
+app.patch('/api/settings', signedIn(async (req, res, me) => {
+  const { username, color, allowRequests } = req.body || {};
+  if (username !== undefined && !goodName(username))
+    return res.status(400).json({ error: 'Usernames are 3 to 20 letters, numbers or _.' });
+  if (color !== undefined && !(Number.isInteger(color) && color >= 0 && color < 360))
+    return res.status(400).json({ error: 'Unknown color.' });
+  if (allowRequests !== undefined && typeof allowRequests !== 'boolean')
+    return res.status(400).json({ error: 'Unknown setting.' });
+  try {
+    const r = await pool.query(
+      `UPDATE users SET username=COALESCE($2,username), color=COALESCE($3,color), allow_requests=COALESCE($4,allow_requests)
+       WHERE id=$1 RETURNING username,color,allow_requests`, [me.id, username, color, allowRequests]);
+    res.json(profile(r.rows[0]));
+  } catch (e) {
+    if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
+    throw e;
+  }
+}));
+
+app.post('/api/password', limit, signedIn(async (req, res, me) => {
+  const { newPassword } = req.body || {};
+  if (!(await passwordMatches(req, me))) return res.status(403).json({ error: 'Your current password is wrong.' });
+  if (!goodPassword(newPassword)) return res.status(400).json({ error: 'Passwords need 8 to 72 characters.' });
+  await pool.query('UPDATE users SET password_hash=$2 WHERE id=$1', [me.id, await bcrypt.hash(newPassword, 12)]);
+  // Sign out every other device
+  await pool.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [me.id, sha(token(req))]);
+  res.json({});
+}));
+
+app.delete('/api/account', limit, signedIn(async (req, res, me) => {
+  if (!(await passwordMatches(req, me))) return res.status(403).json({ error: 'Your password is wrong.' });
+  await pool.query('DELETE FROM users WHERE id=$1', [me.id]);
+  res.setHeader('Set-Cookie', cookie(req, '', 0));
   res.json({});
 }));
 
