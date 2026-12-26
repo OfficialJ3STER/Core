@@ -4,6 +4,7 @@ const Obby = (() => {
   const HALF = .45, TALL = 1.7, SPEED = 7, JUMP = 11, GRAVITY = 30, STEP = 1 / 120;
   let renderer, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
+  let debris = [], dead = 0, lock = false, menu = false, unlockedAt = 0, me = '';
   let pitch = .4, dist = 11; // camera angle up/down and zoom
   let yaw = 0, keys = {}, stick = { x: 0, y: 0 }, bestKey, onExit;
   let socket = null, others = new Map(), skew = null, sent = 0, retry, online = '';
@@ -73,7 +74,82 @@ const Obby = (() => {
     }
   }
 
+  // Characters break into pieces when they die
+  function shatter(m) {
+    m.updateMatrixWorld(true);
+    const [head, face] = m.children;
+    m.children.forEach(part => {
+      if (!part.isMesh || part === face) return;
+      const bit = part.clone(false);
+      if (part === head) { const f = face.clone(); f.position.sub(head.position); bit.add(f); }
+      part.matrixWorld.decompose(bit.position, bit.quaternion, bit.scale);
+      scene.add(bit);
+      const r = n => (Math.random() - .5) * n;
+      debris.push({ bit, owner: m, age: 0, v: new THREE.Vector3(r(7), 3 + Math.random() * 6, r(7)), spin: new THREE.Vector3(r(12), r(12), r(12)) });
+    });
+  }
+  function fly(dt) {
+    debris = debris.filter(d => {
+      d.age += dt; d.v.y -= GRAVITY * dt;
+      const at = d.bit.position, before = at.y;
+      at.addScaledVector(d.v, dt);
+      for (const s of solids) {
+        const top = s.m.position.y + s.h + .12;
+        if (before >= top && at.y < top && Math.abs(at.x - s.m.position.x) < s.w && Math.abs(at.z - s.m.position.z) < s.d) {
+          at.y = top; d.v.y *= -.35; d.v.x *= .7; d.v.z *= .7; d.spin.multiplyScalar(.6);
+        }
+      }
+      d.bit.rotation.x += d.spin.x * dt; d.bit.rotation.y += d.spin.y * dt; d.bit.rotation.z += d.spin.z * dt;
+      if (d.age < 1.6) return true;
+      scene.remove(d.bit); return false;
+    });
+  }
+  const sweep = owner => { debris = debris.filter(d => { if (d.owner !== owner) return true; scene.remove(d.bit); return false; }); };
+  function die() {
+    if (dead || won) return;
+    falls++; dead = 1.6; shatter(model); model.visible = false;
+  }
+  // Standing still breathes and blinks; otherwise run or jump
+  function pose(m, moving, air, offset) {
+    const t = performance.now() / 1000 + offset;
+    m.userData.walk(clock * 11, moving ? 1 : 0, air);
+    if (!moving && !air) m.userData.idle(t); else m.userData.blink(t % 3.6 > 3.45);
+  }
+
+  // Shift lock: the mouse turns the camera and your character faces the same way
+  const unlock = () => { if (document.pointerLockElement) document.exitPointerLock(); };
+  function grab() {
+    const c = $('obbyCanvas');
+    if (!lock || menu || won || !c.requestPointerLock) return;
+    try { const r = c.requestPointerLock(); if (r) r.catch(() => {}); } catch (e) {}
+  }
+  function shiftLock(on) {
+    lock = on; $('obbyAim').hidden = !on; $('obbyLock').setAttribute('aria-pressed', on);
+    if (on) grab(); else unlock();
+  }
+  function turn(dx, dy) {
+    yaw -= dx * .006;
+    pitch = Math.max(-.6, Math.min(1.45, pitch + dy * .006));
+  }
+
+  // Esc menu. The game keeps running because other players are in it.
+  function showMenu(on) {
+    menu = on; $('obbyMenu').hidden = !on; release(); buffer = 0;
+    if (on) { unlock(); list(); $('obbyResume').focus(); } else { document.activeElement.blur(); grab(); }
+  }
+  function list() {
+    const rows = [[me + ' (you)', stage], ...[...others.values()].map(o => [o.name, o.to ? o.to[6] : 0])];
+    const html = JSON.stringify(rows), box = $('obbyPlayers');
+    if (box.dataset.rows === html) return;
+    box.dataset.rows = html;
+    box.replaceChildren(...rows.map(([name, s]) => {
+      const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
+      a.textContent = name; b.textContent = `Stage ${Math.min(s + 1, 5)}`; li.append(a, b); return li;
+    }));
+  }
+
   function respawn() {
+    dead = 0; sweep(model); model.visible = true;
     p.copy(checks[stage].spawn); v.set(0, 0, 0); ground = null; coyote = buffer = 0; yaw = 0;
   }
   function restart() {
@@ -87,7 +163,7 @@ const Obby = (() => {
     $('obbyInfo').textContent = `Stage ${Math.min(stage + 1, 5)}/5 · ${show(time)} · Falls ${falls}` + (best() ? ` · Best ${show(best())}` : '') + ` · ${online}`;
   }
   function win() {
-    won = true;
+    won = true; unlock();
     const old = best(), record = !old || time < old;
     if (record) try { localStorage.setItem(bestKey, time); } catch (e) {}
     $('obbyResult').textContent = `${show(time)} with ${falls} falls.` + (record ? ' New best time!' : '');
@@ -104,6 +180,7 @@ const Obby = (() => {
     for (const s of spinners) s.bar.m.rotation.y = clock * s.speed;
     if (won) return;
     time += STEP;
+    if (dead) { dead -= STEP; if (dead <= 0) respawn(); return; }
 
     // direction, relative to the camera
     let side = stick.x + (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -127,7 +204,7 @@ const Obby = (() => {
       const along = dx * Math.cos(a) - dz * Math.sin(a), across = dx * Math.sin(a) + dz * Math.cos(a);
       return Math.abs(along) < bar.w + HALF * .7 && Math.abs(across) < bar.d + HALF * .7;
     });
-    if (hit || p.y < checks[stage].spawn.y - 12) { falls++; respawn(); }
+    if (hit || p.y < checks[stage].spawn.y - 8) die();
     else if (ground === goal) win();
   }
 
@@ -149,12 +226,12 @@ const Obby = (() => {
   function addOther({ id, name, look }) {
     removeOther(id);
     const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name)); m.visible = false; scene.add(m);
-    others.set(id, { m, to: null });
+    others.set(id, { m, name, to: null, dead: false, offset: id % 7 });
   }
   function removeOther(id) {
     const o = others.get(id);
     if (!o) return;
-    scene.remove(o.m); freeModel(o.m); others.delete(id);
+    sweep(o.m); scene.remove(o.m); freeModel(o.m); others.delete(id);
   }
   function count() { online = `${others.size + 1} playing`; }
   function connect() {
@@ -189,35 +266,43 @@ const Obby = (() => {
     if (ms - sent < 66 || !socket || socket.readyState !== 1) return;
     sent = ms;
     const moving = !won && Math.hypot(v.x, v.z) > .1;
-    socket.send(JSON.stringify([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +model.rotation.y.toFixed(2), moving ? 1 : 0, !ground && !won ? 1 : 0, stage]));
+    socket.send(JSON.stringify([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +model.rotation.y.toFixed(2), moving ? 1 : 0, dead ? 2 : !ground && !won ? 1 : 0, stage]));
   }
   function drawOthers(dt) {
     const k = Math.min(1, dt * 14);
     others.forEach(o => {
       if (!o.to) return;
       const [x, y, z, r, moving, air] = o.to, at = o.m.position;
+      if (air === 2) { // they died
+        if (!o.dead) { o.dead = true; shatter(o.m); o.m.visible = false; }
+        return;
+      }
+      o.dead = false;
       if (!o.m.visible || Math.hypot(x - at.x, y - at.y, z - at.z) > 8) at.set(x, y, z);
       else { at.x += (x - at.x) * k; at.y += (y - at.y) * k; at.z += (z - at.z) * k; }
       o.m.visible = true; o.m.rotation.y = r;
-      o.m.userData.walk(clock * 11, moving ? 1 : 0, !!air);
+      pose(o.m, !!moving, !!air, o.offset);
     });
   }
 
   function draw() {
     const moving = !won && Math.hypot(v.x, v.z) > .1;
     model.position.copy(p);
-    if (moving) model.rotation.y = Math.atan2(v.x, v.z);
-    model.userData.walk(clock * 11, moving ? 1 : 0, !ground && !won);
+    if (lock && !won) model.rotation.y = yaw + Math.PI;
+    else if (moving) model.rotation.y = Math.atan2(v.x, v.z);
+    pose(model, moving, !ground && !won, 0);
     const flat = Math.cos(pitch) * dist, eye = p.y + 1.4;
-    const head = new THREE.Vector3(p.x, eye, p.z);
-    cam.position.set(p.x + Math.sin(yaw) * flat, eye + Math.sin(pitch) * dist, p.z + Math.cos(yaw) * flat);
+    // shift lock looks over the right shoulder
+    const side = lock ? 1 : 0;
+    const head = new THREE.Vector3(p.x + Math.cos(yaw) * side, eye, p.z - Math.sin(yaw) * side);
+    cam.position.set(head.x + Math.sin(yaw) * flat, eye + Math.sin(pitch) * dist, head.z + Math.cos(yaw) * flat);
     // if a platform is in the way, move the camera in front of it
     const away = cam.position.clone().sub(head).normalize();
     const block = new THREE.Raycaster(head, away, 0, dist).intersectObjects(solids.map(s => s.m))[0];
     if (block) cam.position.copy(head).addScaledVector(away, Math.max(.3, block.distance - .3));
     cam.lookAt(head);
     // don't let a very close camera fill the screen with your own head
-    model.visible = cam.position.distanceTo(head) > 1.8;
+    model.visible = !dead && cam.position.distanceTo(head) > 1.8;
     renderer.render(scene, cam);
   }
   function tick(ms) {
@@ -227,7 +312,7 @@ const Obby = (() => {
     acc += dt; last = ms;
     if (skew !== null) clock = (Date.now() + skew) / 1000 % 100000 - acc;
     while (acc >= STEP) { step(); acc -= STEP; }
-    drawOthers(dt); draw(); share(ms); hud();
+    drawOthers(dt); fly(dt); draw(); share(ms); hud(); if (menu) list();
   }
 
   function resize() {
@@ -243,7 +328,13 @@ const Obby = (() => {
     addEventListener('blur', release);
     addEventListener('keydown', e => {
       if (!running) return;
-      if (e.code === 'Escape') return close();
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (!e.repeat && performance.now() - unlockedAt > 300) showMenu(!menu);
+        return;
+      }
+      if (menu) return;
+      if (e.code.startsWith('Shift') && !e.repeat) return shiftLock(!lock);
       if (e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter')) e.target.blur();
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       if (e.code === 'Space' && !e.repeat) buffer = .12;
@@ -251,14 +342,23 @@ const Obby = (() => {
     });
     addEventListener('keyup', e => { keys[e.code] = false; });
 
+    document.addEventListener('pointerlockchange', () => {
+      // Esc frees the mouse before the page sees the key, so open the menu here
+      if (running && lock && !menu && !won && !document.pointerLockElement) { unlockedAt = performance.now(); showMenu(true); }
+    });
+    addEventListener('mousemove', e => { if (running && !menu && document.pointerLockElement) turn(e.movementX, e.movementY); });
+    $('obbyMenuButton').onclick = () => showMenu(!menu);
+    $('obbyLock').onclick = e => { e.currentTarget.blur(); shiftLock(!lock); };
+    $('obbyResume').onclick = () => showMenu(false);
+    $('obbyReset').onclick = () => { showMenu(false); die(); };
+    $('obbyLeave').onclick = close;
     // drag anywhere on the world to turn the camera
     let look = null;
     const c = $('obbyCanvas');
-    c.onpointerdown = e => { look = { id: e.pointerId, x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); };
+    c.onpointerdown = e => { grab(); look = { id: e.pointerId, x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); };
     c.onpointermove = e => {
-      if (!look || look.id !== e.pointerId) return;
-      yaw -= (e.clientX - look.x) * .008;
-      pitch = Math.max(-.6, Math.min(1.45, pitch + (e.clientY - look.y) * .008));
+      if (!look || look.id !== e.pointerId || document.pointerLockElement) return;
+      turn((e.clientX - look.x) * 1.3, (e.clientY - look.y) * 1.3);
       look.x = e.clientX; look.y = e.clientY;
     };
     c.oncontextmenu = e => e.preventDefault(); // so right-drag works too
@@ -280,13 +380,12 @@ const Obby = (() => {
     pad.onpointermove = e => { if (e.pointerId === finger) push(e); };
     pad.onpointerup = pad.onpointercancel = () => { finger = null; release(); };
     $('obbyJump').onpointerdown = e => { e.preventDefault(); buffer = .12; };
-    $('obbyExit').onclick = close;
     $('obbyDone').onclick = close;
-    $('obbyAgain').onclick = restart;
+    $('obbyAgain').onclick = () => { restart(); grab(); };
   }
 
   function open(look, user, done) {
-    onExit = done; bestKey = 'core-obby-best:' + user;
+    onExit = done; bestKey = 'core-obby-best:' + user; me = user; debris = [];
     if (!renderer) {
       try { renderer = new THREE.WebGLRenderer({ canvas: $('obbyCanvas'), antialias: true }); }
       catch (e) { return false; }
@@ -302,14 +401,14 @@ const Obby = (() => {
     level();
     model = Avatar.build(look); model.scale.setScalar(.42); model.rotation.y = Math.PI; scene.add(model);
     p = new THREE.Vector3(); v = new THREE.Vector3();
-    $('obby').hidden = false; running = true; release(); restart();
+    $('obby').hidden = false; running = true; shiftLock(false); showMenu(false); restart();
     model.rotation.y = Math.PI;
     pitch = .4; dist = 11; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;
   }
   function close() {
     if (!running) return;
-    running = false; cancelAnimationFrame(frame); release(); disconnect(); $('obby').hidden = true;
+    running = false; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; cancelAnimationFrame(frame); release(); disconnect(); $('obby').hidden = true;
     model.userData.shut.dispose();
     scene.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     onExit();

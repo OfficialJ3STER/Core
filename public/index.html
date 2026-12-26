@@ -126,6 +126,12 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 #obbyWin{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(320px,90vw);background:var(--panel);padding:20px;text-align:center;border-radius:6px;box-shadow:0 8px 40px #0006}
 #obbyHelp{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);white-space:nowrap;color:#fff;background:#0008;border-radius:4px;padding:4px 10px;pointer-events:none}
 @media(pointer:coarse){#obbyHelp{display:none}}
+#obbyLock[aria-pressed="true"]{background:#e8761c}
+#obbyAim{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;pointer-events:none}
+#obbyMenu{position:absolute;inset:0;background:#0008;display:grid;place-items:center}
+#obbyMenu>div{width:min(340px,90vw);max-height:90%;overflow:auto;background:var(--panel);padding:18px;border-radius:6px;text-align:center}
+#obbyPlayers{list-style:none;padding:0;text-align:left}
+#obbyPlayers li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
 #obbyWin h2{margin-bottom:8px}
 @media(hover:hover) and (pointer:fine){#obbyStick,#obbyJump{display:none}}
 </style>
@@ -168,8 +174,8 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 <div class="gamePage"><i></i><div>
 <p>Race other players through 5 stages: stepping stones, stairs, red bars, moving platforms and spinners.</p>
 <p id="online"></p>
-<button class="btn" id="playObby" hidden>Play</button>
-<div id="getApp" hidden><p><b>You need the Core app for Windows to play.</b></p>
+<button class="btn" id="playObby">▶ Play</button>
+<div id="getApp" hidden><p role="alert"><b>You need the Core app for Windows to play.</b></p>
 <a class="btn" href="download/Core.exe" download>Download Core.exe</a>
 <p>Open the file, log in, and press Play. If Windows shows a blue warning, choose More info, then Run anyway.</p></div>
 </div></div>
@@ -218,10 +224,13 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 </div>
 <div id="obby" hidden>
 <canvas id="obbyCanvas" aria-label="Sky Obby game"></canvas>
-<div class="hud"><span id="obbyInfo"></span><button id="obbyExit">Exit</button></div>
+<div class="hud"><button id="obbyMenuButton">Menu</button><span id="obbyInfo"></span><button id="obbyLock" aria-pressed="false">Shift lock</button></div>
 <div id="obbyStick" aria-hidden="true"><div id="obbyKnob"></div></div>
 <button id="obbyJump">Jump</button>
-<div id="obbyHelp">Drag to look around · Scroll to zoom</div>
+<div id="obbyHelp">Drag to look · Scroll to zoom · Shift to lock · Esc for menu</div>
+<div id="obbyAim" hidden></div>
+<div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div><h2>Players</h2><ul id="obbyPlayers"></ul>
+<button class="btn" id="obbyResume">Resume</button><button class="btn" id="obbyReset">Reset</button><button class="btn alt" id="obbyLeave">Leave</button></div></div>
 <div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
 </div>
 <script src="vendor/three.min.js"></script>
@@ -396,14 +405,14 @@ async function loadOnline(){
 }
 function route(){
   if(!user)return;
-  if(location.hash===GAME_LINK){view="game";$('playObby').hidden=!inApp;$('getApp').hidden=inApp;loadOnline();render();scrollTo(0,0)}
+  if(location.hash===GAME_LINK){view="game";$('getApp').hidden=true;loadOnline();render();scrollTo(0,0)}
   else if(view==="game"){view="home";render()}
 }
 addEventListener('hashchange',route);
 $('openObby').onclick=()=>{location.hash=GAME_LINK};
 setInterval(()=>{if(user&&view==="game"&&!document.hidden&&!$('app').hidden)loadOnline()},5000);
 $('playObby').onclick=()=>{
-  if(!inApp)return;
+  if(!inApp){$('getApp').hidden=false;return}
   $('app').hidden=true;
   const ok=Obby.open({...me.look,hat:me.hat},user,()=>{$('app').hidden=!user});
   if(!ok){$('app').hidden=false;$('status').textContent="This device can't run 3D games."}
