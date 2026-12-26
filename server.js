@@ -174,6 +174,24 @@ app.delete('/api/account', limit, signedIn(async (req, res, me) => {
   res.json({});
 }));
 
+// Profiles: visible to the player and their friends
+app.get('/api/users/:name', signedIn(async (req, res, me) => {
+  const u = (await pool.query(
+    'SELECT id,username,look,bio,created_at FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
+  const allowed = u && (u.id === me.id ||
+    (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount);
+  if (!allowed) return res.status(404).json({ error: 'You can only view your own and your friends\' profiles.' });
+  const n = await pool.query('SELECT count(*)::int AS n FROM friendships WHERE accepted AND $1 IN (requester_id,addressee_id)', [u.id]);
+  res.json({ username: u.username, look: u.look, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id });
+}));
+
+app.put('/api/bio', signedIn(async (req, res, me) => {
+  const { bio } = req.body || {};
+  if (typeof bio !== 'string' || bio.length > 200) return res.status(400).json({ error: 'Keep it to 200 characters.' });
+  await pool.query('UPDATE users SET bio=$2 WHERE id=$1', [me.id, bio.trim()]);
+  res.json({});
+}));
+
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(err.status || 500).json({ error: 'Something went wrong. Try again.' });

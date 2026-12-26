@@ -82,8 +82,11 @@ img.pic{width:56px;height:56px;display:block;margin:0 auto}
 .row img.pic{margin:0}
 img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shadow:0 1px 3px #0002}
 .studio{display:flex;flex-wrap:wrap;gap:16px;background:var(--panel);box-shadow:0 1px 3px #0002;padding:16px}
-#model{width:300px;max-width:100%;height:auto;aspect-ratio:300/380;touch-action:none;cursor:grab}
+#pModel,#model{width:300px;max-width:100%;height:auto;aspect-ratio:300/380;touch-action:none;cursor:grab}
 .part{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:10px}
+.about{flex:1;min-width:220px;overflow-wrap:anywhere}
+.about textarea{display:block;width:100%;font:inherit;padding:8px;margin-bottom:8px;border:1px solid var(--line);border-radius:3px}
+.link{color:var(--link);font-weight:700}
 </style>
 </head>
 <body>
@@ -97,13 +100,14 @@ img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shad
 <div id="app" hidden>
 <header class="edge">
 <span class="logo">CORE</span>
-<nav><button data-v="home">Games</button><button data-v="friends">Friends</button><button data-v="avatar">Avatar</button><button data-v="settings">Settings</button></nav>
+<nav><button data-v="home">Games</button><button data-v="profile">Profile</button><button data-v="friends">Friends</button><button data-v="avatar">Avatar</button><button data-v="settings">Settings</button></nav>
 <span class="coins">◆ 0 Bits</span><button id="auth">Log out</button>
 </header>
 <div class="shell">
 <aside><b class="uname"></b>
 <ul>
 <li><button data-v="home">Home</button></li>
+<li><button data-v="profile">Profile</button></li>
 <li><button data-v="friends">Friends <span class="n" id="badge" hidden></span></button></li>
 <li><button data-v="avatar">Avatar</button></li>
 <li><button data-v="settings">Settings</button></li>
@@ -119,6 +123,12 @@ img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shad
 <h1>Friends</h1>
 <form id="addForm"><input id="addName" placeholder="Enter a username" aria-label="Friend's username" maxlength="20" required><button class="btn">Add friend</button></form>
 <div id="lists"></div>
+</div>
+<div id="profileView" hidden>
+<h1 id="pName"></h1>
+<div class="studio"><canvas id="pModel" width="300" height="380" tabindex="0" role="img" aria-label="3D avatar. Drag or use arrow keys to turn it."></canvas>
+<div class="about"><p id="pStats"></p><h2>About</h2><p id="pBio"></p>
+<form id="bioForm"><textarea id="bio" maxlength="200" rows="4" aria-label="About me" placeholder="Write something about yourself. Your friends can see it."></textarea><button class="btn">Save</button></form></div></div>
 </div>
 <div id="avatarView" hidden>
 <h1>Avatar</h1>
@@ -163,18 +173,20 @@ function list(title,names,buttons,empty){
   const s=el('section'),h=el('div','head');h.append(el('h2','',`${title} (${names.length})`));s.append(h);
   if(!names.length)s.append(el('p','empty',empty));
   for(const n of names){
-    const row=el('div','row');row.append(avatar(n),el('strong','',n));
+    const row=el('div','row'),who=el('strong','',n);
+    if(data.friends.includes(n)){const v=el('button','link',n);v.onclick=()=>openProfile(n);who.replaceChildren(v)}
+    row.append(avatar(n),who);
     for(const [label,method,cls] of buttons){const b=el('button','btn '+cls,label);b.onclick=()=>act(n,method);row.append(b)}
     s.append(row);
   }
   return s;
 }
 function render(){
-  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";
+  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";$('profileView').hidden=view!=="profile";
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;
-  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('div','friend');d.append(avatar(n),el('span','',n));return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
+  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('button','friend');d.onclick=()=>openProfile(n);d.append(avatar(n),el('span','',n));return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
   $('lists').replaceChildren(
     list("Friend requests",data.incoming,[["Accept","POST",""],["Decline","DELETE","alt"]],"No new requests."),
     list("My friends",data.friends,[["Remove","DELETE","alt"]],"You have no friends yet."),
@@ -197,6 +209,19 @@ function signedIn(d){
   applyMe(d);render();refresh();
 }
 let me={};
+const pViewer=Avatar.viewer($('pModel'));let asked="";
+async function openProfile(name){
+  view="profile";asked=name;$('status').textContent="";$('profileView').dataset.ready="";render();scrollTo(0,0);
+  $('pName').textContent=name;$('pStats').textContent=$('pBio').textContent="";$('bioForm').hidden=true;
+  try{
+    const p=await api('/api/users/'+encodeURIComponent(name));
+    if(asked!==name)return;
+    $('pName').textContent=p.username;pViewer.set(p.look);
+    $('pStats').textContent=`Friends: ${p.friends} · Joined ${new Date(p.joined).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}`;
+    $('pBio').textContent=p.mine?"":p.bio||"Nothing here yet.";$('bio').value=p.bio;$('bioForm').hidden=!p.mine;
+  }catch(e){$('status').textContent=e.message}
+}
+$('bioForm').onsubmit=e=>{e.preventDefault();save('/api/bio','PUT',{bio:$('bio').value},"Profile saved.")};
 let draft=Avatar.full();const studio=Avatar.viewer($('model'));
 function showLook(){studio.set(draft);document.querySelectorAll('#parts input').forEach(i=>i.value=draft[i.dataset.part])}
 for(const [part,label] of [['head','Head'],['torso','Body'],['arms','Arms and hands'],['legs','Legs']]){
@@ -226,7 +251,7 @@ function theme(on){on?document.documentElement.dataset.theme="dark":delete docum
 let dark=false;try{dark=localStorage.getItem('core-dark')==="1"}catch(e){}
 theme(dark);
 $('dark').onchange=()=>{theme($('dark').checked);try{localStorage.setItem('core-dark',$('dark').checked?"1":"0")}catch(e){}};
-document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;$('status').textContent="";render();refresh();scrollTo(0,0)});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;$('status').textContent="";render();refresh();scrollTo(0,0)});
 $('addForm').onsubmit=async e=>{e.preventDefault();const n=$('addName').value.trim();if(n&&await act(n,'POST'))$('addName').value=""};
 $('auth').onclick=async()=>{try{await api('/api/logout','POST');signedIn({username:null})}catch(e){$('status').textContent=e.message}};
 $('authForm').onsubmit=async e=>{
