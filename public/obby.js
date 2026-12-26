@@ -5,6 +5,7 @@ const Obby = (() => {
   let renderer, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
   let yaw = 0, keys = {}, stick = { x: 0, y: 0 }, bestKey, onExit;
+  let socket = null, others = new Map(), skew = null, sent = 0, retry, online = '';
 
   const mat = color => new THREE.MeshStandardMaterial({ color, roughness: .8 });
   function box(x, y, z, w, h, d, color) {
@@ -75,14 +76,14 @@ const Obby = (() => {
     p.copy(checks[stage].spawn); v.set(0, 0, 0); ground = null; coyote = buffer = 0; yaw = 0;
   }
   function restart() {
-    stage = 0; falls = 0; time = 0; won = false; clock = 0;
+    stage = 0; falls = 0; time = 0; won = false;
     checks.forEach((c, i) => c.b.m.material.color.set(i ? '#8a949c' : '#2bb24c'));
     $('obbyWin').hidden = true; respawn(); hud();
   }
   const show = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
   const best = () => { try { return Number(localStorage.getItem(bestKey)) || 0; } catch (e) { return 0; } };
   function hud() {
-    $('obbyInfo').textContent = `Stage ${Math.min(stage + 1, 5)}/5 · ${show(time)} · Falls ${falls}` + (best() ? ` · Best ${show(best())}` : '');
+    $('obbyInfo').textContent = `Stage ${Math.min(stage + 1, 5)}/5 · ${show(time)} · Falls ${falls}` + (best() ? ` · Best ${show(best())}` : '') + ` · ${online}`;
   }
   function win() {
     won = true;
@@ -129,6 +130,78 @@ const Obby = (() => {
     else if (ground === goal) win();
   }
 
+  // Other players
+  function freeModel(m) {
+    m.userData.shut.dispose();
+    m.traverse(o => { if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } if (o.isMesh) o.geometry.dispose(); });
+  }
+  function nameTag(name) {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 96;
+    const x = c.getContext('2d');
+    x.font = 'bold 56px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.lineWidth = 10; x.strokeStyle = '#000'; x.strokeText(name, 256, 48);
+    x.fillStyle = '#fff'; x.fillText(name, 256, 48);
+    const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+    tag.scale.set(8, 1.5, 1); tag.position.y = 5.8; // in avatar units
+    return tag;
+  }
+  function addOther({ id, name, look }) {
+    removeOther(id);
+    const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name)); m.visible = false; scene.add(m);
+    others.set(id, { m, to: null });
+  }
+  function removeOther(id) {
+    const o = others.get(id);
+    if (!o) return;
+    scene.remove(o.m); freeModel(o.m); others.delete(id);
+  }
+  function count() { online = `${others.size + 1} playing`; }
+  function connect() {
+    online = 'Connecting…';
+    const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?game=sky-obby&app=1`);
+    ws.onmessage = e => {
+      if (ws !== socket) return;
+      const d = JSON.parse(e.data);
+      // the server's clock keeps moving platforms in the same place for everyone
+      if (d.t === 'welcome') { skew = d.now - Date.now(); d.players.forEach(addOther); }
+      else if (d.t === 'join') addOther(d.player);
+      else if (d.t === 'leave') removeOther(d.id);
+      else if (d.t === 'state') d.players.forEach(([id, ...s]) => { const o = others.get(id); if (o) o.to = s; });
+      count();
+    };
+    ws.onclose = e => {
+      if (ws !== socket) return;
+      [...others.keys()].forEach(removeOther);
+      if (e.code === 4001) online = 'Signed in somewhere else';
+      else if (e.code === 4002) online = 'Server full, playing solo';
+      else { online = 'Reconnecting…'; retry = setTimeout(connect, 3000); }
+    };
+  }
+  function disconnect() {
+    clearTimeout(retry);
+    const ws = socket; socket = null;
+    if (ws) ws.close();
+    [...others.keys()].forEach(removeOther);
+    skew = null;
+  }
+  function share(ms) {
+    if (ms - sent < 66 || !socket || socket.readyState !== 1) return;
+    sent = ms;
+    const moving = !won && Math.hypot(v.x, v.z) > .1;
+    socket.send(JSON.stringify([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +model.rotation.y.toFixed(2), moving ? 1 : 0, !ground && !won ? 1 : 0, stage]));
+  }
+  function drawOthers(dt) {
+    const k = Math.min(1, dt * 14);
+    others.forEach(o => {
+      if (!o.to) return;
+      const [x, y, z, r, moving, air] = o.to, at = o.m.position;
+      if (!o.m.visible || Math.hypot(x - at.x, y - at.y, z - at.z) > 8) at.set(x, y, z);
+      else { at.x += (x - at.x) * k; at.y += (y - at.y) * k; at.z += (z - at.z) * k; }
+      o.m.visible = true; o.m.rotation.y = r;
+      o.m.userData.walk(clock * 11, moving ? 1 : 0, !!air);
+    });
+  }
+
   function draw() {
     const moving = !won && Math.hypot(v.x, v.z) > .1;
     model.position.copy(p);
@@ -141,9 +214,11 @@ const Obby = (() => {
   function tick(ms) {
     if (!running) return;
     frame = requestAnimationFrame(tick);
-    acc += Math.min(.1, (ms - (last || ms)) / 1000); last = ms;
+    const dt = Math.min(.1, (ms - (last || ms)) / 1000);
+    acc += dt; last = ms;
+    if (skew !== null) clock = (Date.now() + skew) / 1000 % 100000 - acc;
     while (acc >= STEP) { step(); acc -= STEP; }
-    draw(); hud();
+    drawOthers(dt); draw(); share(ms); hud();
   }
 
   function resize() {
@@ -209,12 +284,12 @@ const Obby = (() => {
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; release(); restart();
     model.rotation.y = Math.PI;
-    last = 0; acc = 0; resize(); frame = requestAnimationFrame(tick);
+    last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;
   }
   function close() {
     if (!running) return;
-    running = false; cancelAnimationFrame(frame); release(); $('obby').hidden = true;
+    running = false; cancelAnimationFrame(frame); release(); disconnect(); $('obby').hidden = true;
     model.userData.shut.dispose();
     scene.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     onExit();

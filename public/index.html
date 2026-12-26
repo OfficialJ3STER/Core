@@ -106,6 +106,13 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 .game i{display:block;aspect-ratio:1;border-radius:4px;background:linear-gradient(#8fd0f5 55%,#e5352b 55%);position:relative}
 .game i::before,.game i::after{content:"";position:absolute;width:34%;height:12%;background:#38d6c4;left:12%;top:50%}
 .game i::after{background:#ffd84d;left:56%;top:28%}
+.gamePage{background:var(--panel);box-shadow:0 1px 3px #0002;padding:16px;display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.gamePage i{width:min(260px,100%);aspect-ratio:1}
+.gamePage>div{flex:1;min-width:220px;font-size:14px}
+.gamePage .btn{display:inline-block;text-decoration:none;padding:10px 28px;font-size:16px}
+.game i,.gamePage i{display:block;border-radius:4px;background:linear-gradient(#8fd0f5 55%,#e5352b 55%);position:relative}
+.gamePage i::before,.gamePage i::after{content:"";position:absolute;width:34%;height:12%;background:#38d6c4;left:12%;top:50%}
+.gamePage i::after{background:#ffd84d;left:56%;top:28%}
 #obby{position:fixed;inset:0;z-index:20;background:#8fd0f5;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #obbyCanvas{display:block;width:100%;height:100%}
 .hud{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));display:flex;justify-content:space-between;align-items:flex-start;gap:8px;pointer-events:none}
@@ -149,8 +156,19 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 <div class="hello"><img id="me" alt="Your avatar"><div><strong>Hello, <span class="uname"></span></strong></div></div>
 <h1>Home</h1>
 <div class="head"><h2>My Friends (<span id="count">0</span>)</h2><button data-v="friends">See All ▸</button></div><div class="shelf friends" id="friendRow"></div>
-<div class="head"><h2>Games</h2></div><div class="shelf box"><button class="card game" id="playObby"><i></i><b>Sky Obby</b><span>5 stages · Beat your best time</span></button></div>
-<div id="installBox"><div class="head"><h2>Get the app</h2></div><div class="row"><strong>Install Core on this device</strong><button class="btn" id="install">Install</button></div></div>
+<div class="head"><h2>Games</h2></div><div class="shelf box"><button class="card game" id="openObby"><i></i><b>Sky Obby</b><span>Multiplayer obby</span></button></div>
+</div>
+<div id="gameView" hidden>
+<button class="link" data-v="home">◂ All games</button>
+<h1>Sky Obby</h1>
+<div class="gamePage"><i></i><div>
+<p>Race other players through 5 stages: stepping stones, stairs, red bars, moving platforms and spinners.</p>
+<p id="online"></p>
+<button class="btn" id="playObby" hidden>Play</button>
+<div id="getApp" hidden><p><b>You need the Core app for Windows to play.</b></p>
+<a class="btn" href="download/Core.exe" download>Download Core.exe</a>
+<p>Open the file, log in, and press Play. If Windows shows a blue warning, choose More info, then Run anyway.</p></div>
+</div></div>
 </div>
 <div id="friendsView" hidden>
 <h1>Friends</h1>
@@ -234,7 +252,7 @@ function list(title,names,buttons,empty){
   return s;
 }
 function render(){
-  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";$('profileView').hidden=view!=="profile";$('adminView').hidden=view!=="admin";$('shopView').hidden=view!=="shop";
+  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";$('profileView').hidden=view!=="profile";$('adminView').hidden=view!=="admin";$('shopView').hidden=view!=="shop";$('gameView').hidden=view!=="game";
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;
@@ -260,12 +278,12 @@ function signedIn(d){
   $('gate').hidden=!!user;$('app').hidden=!user;$('status').textContent="";
   if(!user)return;
   sure=false;['passForm','delForm','addForm'].forEach(f=>$(f).reset());
-  applyMe(d);render();refresh();
+  applyMe(d);render();refresh();route();
 }
 let me={};
 const pViewer=Avatar.viewer($('pModel'));let asked="";
 async function openProfile(name){
-  view="profile";asked=name;$('status').textContent="";$('profileView').dataset.ready="";render();scrollTo(0,0);
+  view="profile";asked=name;if(location.hash)history.replaceState(null,'',location.pathname);$('status').textContent="";$('profileView').dataset.ready="";render();scrollTo(0,0);
   $('pName').textContent=name;$('pStats').textContent=$('pBio').textContent="";$('bioForm').hidden=true;
   try{
     const p=await api('/api/users/'+encodeURIComponent(name));
@@ -352,7 +370,7 @@ function theme(on){on?document.documentElement.dataset.theme="dark":delete docum
 let dark=false;try{dark=localStorage.getItem('core-dark')==="1"}catch(e){}
 theme(dark);
 $('dark').onchange=()=>{theme($('dark').checked);try{localStorage.setItem('core-dark',$('dark').checked?"1":"0")}catch(e){}};
-document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;if(view==="admin")loadPlayers();if(view==="shop")openShop();$('status').textContent="";render();refresh();scrollTo(0,0)});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;if(location.hash)history.replaceState(null,'',location.pathname);if(view==="admin")loadPlayers();if(view==="shop")openShop();$('status').textContent="";render();refresh();scrollTo(0,0)});
 $('addForm').onsubmit=async e=>{e.preventDefault();const n=$('addName').value.trim();if(n&&await act(n,'POST'))$('addName').value=""};
 $('auth').onclick=async()=>{try{await api('/api/logout','POST');signedIn({username:null})}catch(e){$('status').textContent=e.message}};
 $('authForm').onsubmit=async e=>{
@@ -361,21 +379,25 @@ $('authForm').onsubmit=async e=>{
   try{const d=await api(path,'POST',{username:$('u').value.trim(),password:$('p').value});$('authForm').reset();$('authMsg').textContent="";signedIn(d)}
   catch(x){$('authMsg').textContent=x.message}
 };
+// Each game has its own page, with its own link
+const GAME_LINK='#/games/sky-obby';
+const inApp=window.CoreApp===true;
+async function loadOnline(){
+  try{const n=(await api('/api/games')).online['sky-obby'];$('online').textContent=n===1?'1 player online':`${n} players online`}catch(e){$('online').textContent=''}
+}
+function route(){
+  if(!user)return;
+  if(location.hash===GAME_LINK){view="game";$('playObby').hidden=!inApp;$('getApp').hidden=inApp;loadOnline();render();scrollTo(0,0)}
+  else if(view==="game"){view="home";render()}
+}
+addEventListener('hashchange',route);
+$('openObby').onclick=()=>{location.hash=GAME_LINK};
+setInterval(()=>{if(user&&view==="game"&&!document.hidden&&!$('app').hidden)loadOnline()},5000);
 $('playObby').onclick=()=>{
+  if(!inApp)return;
   $('app').hidden=true;
   const ok=Obby.open({...me.look,hat:me.hat},user,()=>{$('app').hidden=!user});
   if(!ok){$('app').hidden=false;$('status').textContent="This device can't run 3D games."}
-};
-// Install as an app
-let installPrompt=null;
-const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-$('installBox').hidden=!!installed;
-addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
-addEventListener('appinstalled',()=>{$('installBox').hidden=true});
-$('install').onclick=async()=>{
-  if(installPrompt){installPrompt.prompt();installPrompt=null;return}
-  const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-  $('status').textContent=ios?"Tap the Share button, then Add to Home Screen.":"Open your browser's menu and choose Install app or Add to Home screen.";
 };
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 setInterval(()=>{if(!document.hidden)refresh()},10000);

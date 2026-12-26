@@ -4,6 +4,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
+const multiplayer = require('./mp');
+let mp;
 
 if (!process.env.DATABASE_URL) { console.error('Set DATABASE_URL to your Neon connection string.'); process.exit(1); }
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -78,6 +80,8 @@ app.post('/api/login', limit, wrap(async (req, res) => {
 
 app.post('/api/logout', wrap(async (req, res) => {
   const t = token(req);
+  const u = await currentUser(req);
+  if (u) mp.kick(u.id);
   if (t) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [sha(t)]);
   res.setHeader('Set-Cookie', cookie(req, '', 0));
   res.json({});
@@ -87,6 +91,9 @@ app.get('/api/me', wrap(async (req, res) => {
   const u = await currentUser(req);
   res.json(u ? profile(u) : { username: null });
 }));
+
+// Games: how many people are playing each one
+app.get('/api/games', (req, res) => res.json({ online: mp.online() }));
 
 // Friends
 const signedIn = fn => wrap(async (req, res) => {
@@ -165,12 +172,14 @@ app.post('/api/password', limit, signedIn(async (req, res, me) => {
   if (!goodPassword(newPassword)) return res.status(400).json({ error: 'Passwords need 8 to 72 characters.' });
   await pool.query('UPDATE users SET password_hash=$2 WHERE id=$1', [me.id, await bcrypt.hash(newPassword, 12)]);
   // Sign out every other device
+  mp.kick(me.id);
   await pool.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [me.id, sha(token(req))]);
   res.json({});
 }));
 
 app.delete('/api/account', limit, signedIn(async (req, res, me) => {
   if (!(await passwordMatches(req, me))) return res.status(403).json({ error: 'Your password is wrong.' });
+  mp.kick(me.id);
   await pool.query('DELETE FROM users WHERE id=$1', [me.id]);
   res.setHeader('Set-Cookie', cookie(req, '', 0));
   res.json({});
@@ -271,7 +280,10 @@ app.post('/api/admin/users/:name/:action', adminOnly(async (req, res) => {
   if (!Object.hasOwn({ ban: 1, unban: 1, clearbio: 1 }, action)) return res.status(404).json({ error: 'Unknown action.' });
   const r = await pool.query(`${sql} WHERE lower(username)=lower($1) AND NOT is_admin RETURNING id`, [name]);
   if (!r.rowCount) return res.status(400).json({ error: "That account can't be changed." });
-  if (action === 'ban') await pool.query('DELETE FROM sessions WHERE user_id=$1', [r.rows[0].id]);
+  if (action === 'ban') {
+    await pool.query('DELETE FROM sessions WHERE user_id=$1', [r.rows[0].id]);
+    mp.kick(r.rows[0].id);
+  }
   res.json({});
 }));
 
@@ -292,5 +304,5 @@ async function syncAdmins() {
 const port = process.env.PORT || 3000;
 pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'))
   .then(syncAdmins)
-  .then(() => app.listen(port, () => console.log('Core running on port ' + port)))
+  .then(() => { mp = multiplayer(app.listen(port, () => console.log('Core running on port ' + port)), currentUser); })
   .catch(e => { console.error(e.message); process.exit(1); });
