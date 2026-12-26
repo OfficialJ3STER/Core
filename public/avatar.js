@@ -82,7 +82,7 @@ const Avatar = (() => {
   }
   const dispose = m => m.userData.shut.dispose() || m.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
 
-  // Small still picture, used in friend lists. One shared renderer.
+  // Small still headshot, used in friend lists. One shared renderer.
   let shot; const cache = new Map();
   function picture(look) {
     const key = JSON.stringify(full(look));
@@ -90,7 +90,8 @@ const Avatar = (() => {
       try {
         if (!shot) { shot = new THREE.WebGLRenderer({ antialias: true, alpha: true }); shot.setSize(192, 192); }
         const { s, model } = scene(look); model.rotation.y = .35;
-        shot.render(s, camera(1)); cache.set(key, shot.domElement.toDataURL()); dispose(model);
+        const close = camera(1); close.position.set(0, 3.55, 3.7); close.lookAt(0, 3.45, 0);
+        shot.render(s, close); cache.set(key, shot.domElement.toDataURL()); dispose(model);
       } catch (e) { return ''; }
     }
     return cache.get(key);
