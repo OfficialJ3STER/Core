@@ -78,6 +78,12 @@ dialog div{padding:16px}
 .swatch{width:34px;height:34px;border-radius:50%}
 .swatch[aria-pressed="true"]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--fg)}
 :root[data-theme="dark"]{color-scheme:dark;--bg:#14191a;--panel:#1f2627;--fg:#e8eeee;--muted:#9aa6a6;--side:#1a2021;--line:#354041;--link:#5fd0cf}
+img.pic{width:56px;height:56px;display:block;margin:0 auto}
+.row img.pic{margin:0}
+img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shadow:0 1px 3px #0002}
+.studio{display:flex;flex-wrap:wrap;gap:16px;background:var(--panel);box-shadow:0 1px 3px #0002;padding:16px}
+#model{width:300px;max-width:100%;height:auto;aspect-ratio:300/380;touch-action:none;cursor:grab}
+.part{display:flex;justify-content:space-between;gap:24px;align-items:center;margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -91,7 +97,7 @@ dialog div{padding:16px}
 <div id="app" hidden>
 <header class="edge">
 <span class="logo">CORE</span>
-<nav><button data-v="home">Games</button><button data-v="friends">Friends</button><button data-v="settings">Settings</button></nav>
+<nav><button data-v="home">Games</button><button data-v="friends">Friends</button><button data-v="avatar">Avatar</button><button data-v="settings">Settings</button></nav>
 <span class="coins">◆ 0 Bits</span><button id="auth">Log out</button>
 </header>
 <div class="shell">
@@ -99,11 +105,12 @@ dialog div{padding:16px}
 <ul>
 <li><button data-v="home">Home</button></li>
 <li><button data-v="friends">Friends <span class="n" id="badge" hidden></span></button></li>
+<li><button data-v="avatar">Avatar</button></li>
 <li><button data-v="settings">Settings</button></li>
 </ul></aside>
 <main><div class="col">
 <div id="homeView">
-<div class="hello"><canvas id="me" width="64" height="64" aria-label="Your avatar" role="img"></canvas><div><strong>Hello, <span class="uname"></span></strong></div></div>
+<div class="hello"><img id="me" alt="Your avatar"><div><strong>Hello, <span class="uname"></span></strong></div></div>
 <h1>Home</h1>
 <div class="head"><h2>My Friends (<span id="count">0</span>)</h2><button data-v="friends">See All ▸</button></div><div class="shelf friends" id="friendRow"></div>
 <div class="head"><h2>Games</h2></div><div class="shelf box"><p class="empty">There are no games yet.</p></div>
@@ -113,9 +120,13 @@ dialog div{padding:16px}
 <form id="addForm"><input id="addName" placeholder="Enter a username" aria-label="Friend's username" maxlength="20" required><button class="btn">Add friend</button></form>
 <div id="lists"></div>
 </div>
+<div id="avatarView" hidden>
+<h1>Avatar</h1>
+<div class="studio"><canvas id="model" width="300" height="380" tabindex="0" role="img" aria-label="Your 3D avatar. Drag or use arrow keys to turn it."></canvas>
+<div><p>Drag your avatar to turn it.</p><div id="parts"></div><button class="btn" id="saveLook">Save avatar</button></div></div>
+</div>
 <div id="settingsView" hidden>
 <h1>Settings</h1>
-<div class="head"><h2>Avatar color</h2></div><div class="row" id="colors"></div>
 <div class="head"><h2>Username</h2></div>
 <form class="row set" id="nameForm"><input id="newName" maxlength="20" aria-label="New username" required><button class="btn">Save username</button></form>
 <div class="head"><h2>Password</h2></div>
@@ -130,6 +141,8 @@ dialog div{padding:16px}
 </div></main>
 </div>
 </div>
+<script src="vendor/three.min.js"></script>
+<script src="avatar.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 let user=null,data={friends:[],incoming:[],outgoing:[]},view="home";
@@ -140,16 +153,8 @@ async function api(url,method,body){
   if(!r.ok)throw new Error(d.error||"Something went wrong. Try again.");
   return d;
 }
-function face(c,name,color){
-  const x=c.getContext('2d');let n=0;for(const ch of name.toLowerCase())n=(n*31+ch.charCodeAt(0))%3600;
-  x.clearRect(0,0,64,64);x.fillStyle=`hsl(${color??n%360} 65% 55%)`;
-  x.beginPath();if(n%2){x.moveTo(10,30);x.lineTo(20,5);x.lineTo(32,24);x.lineTo(44,5);x.lineTo(54,30)}x.arc(32,38,22,0,7);x.fill();
-  x.fillStyle="#fff";[23,41].forEach(a=>{x.beginPath();x.arc(a,34,6,0,7);x.fill()});
-  x.fillStyle="#1d2222";[24,40].forEach(a=>{x.beginPath();x.arc(a,35,3,0,7);x.fill()});
-  x.fillRect(26,48,12,3);
-}
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
-function avatar(name){const c=el('canvas');c.width=c.height=64;face(c,name,data.colors&&data.colors[name]);return c}
+function avatar(name){const i=el('img','pic');i.alt="";i.src=Avatar.picture(data.looks&&data.looks[name]);return i}
 async function act(name,method){
   try{const d=await api('/api/friends/'+encodeURIComponent(name),method);$('status').textContent=d.message||"";await load();return true}
   catch(e){$('status').textContent=e.message;return false}
@@ -165,7 +170,7 @@ function list(title,names,buttons,empty){
   return s;
 }
 function render(){
-  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";
+  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;
@@ -192,21 +197,23 @@ function signedIn(d){
   applyMe(d);render();refresh();
 }
 let me={};
+let draft=Avatar.full();const studio=Avatar.viewer($('model'));
+function showLook(){studio.set(draft);document.querySelectorAll('#parts input').forEach(i=>i.value=draft[i.dataset.part])}
+for(const [part,label] of [['head','Head'],['torso','Body'],['arms','Arms and hands'],['legs','Legs']]){
+  const l=el('label','part',label),i=el('input');i.type='color';i.dataset.part=part;i.value=draft[part];
+  i.oninput=()=>{draft[part]=i.value;studio.set(draft)};l.append(i);$('parts').append(l);
+}
+$('saveLook').onclick=()=>setting({look:draft},"Avatar saved.");
 function applyMe(d){
   me=d;user=d.username;
   document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
-  face($('me'),user,d.color);$('newName').value=user;$('allow').checked=d.allowRequests;
-  document.querySelectorAll('#colors button').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.c)===d.color));
+  $('me').src=Avatar.picture(d.look);draft=Avatar.full(d.look);showLook();$('newName').value=user;$('allow').checked=d.allowRequests;
 }
 async function save(url,method,body,done){
   try{const d=await api(url,method,body);$('status').textContent=done;return d}
   catch(e){$('status').textContent=e.message}
 }
 const setting=async(body,done)=>{const d=await save('/api/settings','PATCH',body,done);if(d)applyMe(d);else applyMe(me)};
-[["Red",0],["Orange",30],["Yellow",50],["Green",130],["Teal",180],["Blue",220],["Purple",270],["Pink",320]].forEach(([n,c])=>{
-  const b=el('button','swatch');b.type='button';b.dataset.c=c;b.style.background=`hsl(${c} 65% 55%)`;b.setAttribute('aria-label',n);
-  b.onclick=()=>setting({color:c},"Avatar color saved.");$('colors').append(b);
-});
 $('nameForm').onsubmit=e=>{e.preventDefault();setting({username:$('newName').value.trim()},"Username saved. Use it next time you log in.")};
 $('allow').onchange=()=>setting({allowRequests:$('allow').checked},"Privacy setting saved.");
 $('passForm').onsubmit=async e=>{e.preventDefault();if(await save('/api/password','POST',{password:$('oldPass').value,newPassword:$('newPass').value},"Password changed."))$('passForm').reset()};

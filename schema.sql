@@ -25,3 +25,4 @@ CREATE TABLE IF NOT EXISTS friendships (
 CREATE UNIQUE INDEX IF NOT EXISTS friendships_pair ON friendships (LEAST(requester_id,addressee_id), GREATEST(requester_id,addressee_id));
 ALTER TABLE users ADD COLUMN IF NOT EXISTS color int;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_requests boolean NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS look jsonb;

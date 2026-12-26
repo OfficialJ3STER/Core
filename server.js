@@ -13,6 +13,7 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+app.get('/vendor/three.min.js', (req, res) => res.sendFile(require.resolve('three/build/three.min.js')));
 
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
 const wrap = fn => (req, res, next) => fn(req, res, next).catch(next);
@@ -20,7 +21,7 @@ const token = req => (/(?:^|; )core_session=([a-f0-9]{64})/.exec(req.headers.coo
 const cookie = (req, value, age) =>
   `core_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${req.secure ? '; Secure' : ''}`;
 
-const profile = u => ({ username: u.username, color: u.color, allowRequests: u.allow_requests });
+const profile = u => ({ username: u.username, look: u.look, allowRequests: u.allow_requests });
 const goodName = n => typeof n === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(n);
 const goodPassword = p => typeof p === 'string' && p.length >= 8 && Buffer.byteLength(p) <= 72;
 
@@ -34,7 +35,7 @@ async function currentUser(req) {
   const t = token(req);
   if (!t) return null;
   const r = await pool.query(
-    'SELECT u.id,u.username,u.color,u.allow_requests,u.password_hash FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()', [sha(t)]);
+    'SELECT u.id,u.username,u.look,u.allow_requests,u.password_hash FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()', [sha(t)]);
   return r.rows[0] || null;
 }
 
@@ -56,7 +57,7 @@ app.post('/api/signup', limit, wrap(async (req, res) => {
     return res.status(400).json({ error: 'Passwords need 8 to 72 characters.' });
   const hash = await bcrypt.hash(password, 12);
   try {
-    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username,color,allow_requests', [username, hash]);
+    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username,look,allow_requests', [username, hash]);
     await startSession(req, res, r.rows[0]);
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
@@ -97,14 +98,14 @@ const PAIR = '((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND add
 
 app.get('/api/friends', signedIn(async (req, res, me) => {
   const { rows } = await pool.query(
-    `SELECT u.username, u.color, f.accepted, f.requester_id=$1 AS sent FROM friendships f
+    `SELECT u.username, u.look, f.accepted, f.requester_id=$1 AS sent FROM friendships f
      JOIN users u ON u.id = CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END
      WHERE $1 IN (f.requester_id, f.addressee_id) ORDER BY lower(u.username)`, [me.id]);
   res.json({
     friends: rows.filter(r => r.accepted).map(r => r.username),
     incoming: rows.filter(r => !r.accepted && !r.sent).map(r => r.username),
     outgoing: rows.filter(r => !r.accepted && r.sent).map(r => r.username),
-    colors: Object.fromEntries(rows.map(r => [r.username, r.color]))
+    looks: Object.fromEntries(rows.map(r => [r.username, r.look]))
   });
 }));
 
@@ -136,17 +137,19 @@ app.delete('/api/friends/:name', signedIn(async (req, res, me) => {
 const passwordMatches = (req, me) => bcrypt.compare(String((req.body || {}).password || ''), me.password_hash);
 
 app.patch('/api/settings', signedIn(async (req, res, me) => {
-  const { username, color, allowRequests } = req.body || {};
+  const { username, look, allowRequests } = req.body || {};
   if (username !== undefined && !goodName(username))
     return res.status(400).json({ error: 'Usernames are 3 to 20 letters, numbers or _.' });
-  if (color !== undefined && !(Number.isInteger(color) && color >= 0 && color < 360))
+  const parts = ['head', 'torso', 'arms', 'legs'];
+  if (look !== undefined && !(look && parts.every(p => /^#[0-9a-f]{6}$/i.test(look[p]))))
     return res.status(400).json({ error: 'Unknown color.' });
+  const saved = look === undefined ? null : JSON.stringify(Object.fromEntries(parts.map(p => [p, look[p]])));
   if (allowRequests !== undefined && typeof allowRequests !== 'boolean')
     return res.status(400).json({ error: 'Unknown setting.' });
   try {
     const r = await pool.query(
-      `UPDATE users SET username=COALESCE($2,username), color=COALESCE($3,color), allow_requests=COALESCE($4,allow_requests)
-       WHERE id=$1 RETURNING username,color,allow_requests`, [me.id, username, color, allowRequests]);
+      `UPDATE users SET username=COALESCE($2,username), look=COALESCE($3::jsonb,look), allow_requests=COALESCE($4,allow_requests)
+       WHERE id=$1 RETURNING username,look,allow_requests`, [me.id, username, saved, allowRequests]);
     res.json(profile(r.rows[0]));
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
