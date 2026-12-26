@@ -88,7 +88,7 @@ const Avatar = (() => {
     g.userData.blink = on => { face.material.map = on ? shut : open; };
     g.userData.shut = shut;
     face.position.set(0, 3.65, 0); g.add(face);
-    const head = [g.children[0], face], arms = [[], []];
+    const head = [g.children[0], face], arms = [[], []], legs = [];
     const before = g.children.length;
     hat(c.hat, add);
     head.push(...g.children.slice(before));
@@ -97,10 +97,10 @@ const Avatar = (() => {
     [-1, 1].forEach((s, side) => {
       arms[side] = [add(block(.77, 1.59, .79, .02), c.arms, s * 1.225, 2.405, 0)];
       // legs run slightly up into the torso so breathing never opens a gap
-      add(block(.775, 1.635, .79, .02), c.legs, s * .395, .8175, 0);
+      legs[side] = add(block(.775, 1.635, .79, .02), c.legs, s * .395, .8175, 0);
     });
     const chest = [torso];
-    const moving = [...head, ...chest, ...arms.flat()];
+    const moving = [...head, ...chest, ...arms.flat(), ...legs];
     moving.forEach(m => { m.userData.rest = { p: m.position.clone(), z: m.rotation.z }; });
     // Idle pose at t seconds: breathe, sway the arms, blink. Legs stay planted.
     g.userData.idle = t => {
@@ -118,6 +118,21 @@ const Avatar = (() => {
         });
       });
       g.userData.blink(t % 3.6 > 3.45);
+    };
+    // Running pose for games: swing limbs at the hips and shoulders, or lift the arms mid-jump
+    g.userData.walk = (phase, amount, air) => {
+      moving.forEach(m => { const { p, z } = m.userData.rest; m.position.copy(p); m.rotation.set(0, 0, z); });
+      const swing = (m, pivot, a) => {
+        const dy = m.userData.rest.p.y - pivot;
+        m.position.y = pivot + dy * Math.cos(a);
+        m.position.z = dy * Math.sin(a);
+        m.rotation.x = a;
+      };
+      [-1, 1].forEach((s, side) => {
+        const a = air ? s * .45 : Math.sin(phase) * .7 * amount * s;
+        swing(legs[side], 1.6, a);
+        arms[side].forEach(m => swing(m, 3, air ? -2.6 : -a));
+      });
     };
     return g;
   }
@@ -171,5 +186,5 @@ const Avatar = (() => {
     requestAnimationFrame(tick);
     return { set(look) { if (view) dispose(view.model); view = scene(look); draw(); } };
   }
-  return { DEFAULT, full, picture, viewer };
+  return { DEFAULT, full, build, picture, viewer };
 })();

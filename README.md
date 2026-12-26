@@ -6,3 +6,10 @@
    (Neon console > core > Connect). Never commit it to GitHub.
 
 Each push to GitHub redeploys the site.
+
+## Files
+Server files sit at the top level. Everything the browser loads goes in `public/`.
+
+## Install as an app
+Open the live site and press Install on the Home page.
+On iPhone or iPad, open it in Safari, tap Share, then Add to Home Screen.

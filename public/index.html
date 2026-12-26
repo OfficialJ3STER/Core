@@ -7,6 +7,8 @@
 <title>Core</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b6e6e">
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="claude:search" content="Core is a 2017-style home page for a game platform, with a top bar, side menu, friends row, rows of sample games with ratings and a friends strip. Search games, open details and save favorites.">
 <style>
@@ -100,6 +102,21 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 .card .btn{margin:6px 0 0}
 .btn:disabled{opacity:.5;cursor:default}
 .amt{font:inherit;width:130px;padding:5px 7px;border:1px solid var(--line);border-radius:3px}
+.game{width:150px;text-align:left}
+.game i{display:block;aspect-ratio:1;border-radius:4px;background:linear-gradient(#8fd0f5 55%,#e5352b 55%);position:relative}
+.game i::before,.game i::after{content:"";position:absolute;width:34%;height:12%;background:#38d6c4;left:12%;top:50%}
+.game i::after{background:#ffd84d;left:56%;top:28%}
+#obby{position:fixed;inset:0;z-index:20;background:#8fd0f5;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#obbyCanvas{display:block;width:100%;height:100%}
+.hud{position:absolute;top:calc(8px + env(safe-area-inset-top,0px));left:calc(8px + env(safe-area-inset-left,0px));right:calc(8px + env(safe-area-inset-right,0px));display:flex;justify-content:space-between;align-items:flex-start;gap:8px;pointer-events:none}
+.hud>*{pointer-events:auto;background:#000a;color:#fff;border-radius:4px;padding:6px 10px;font-weight:700}
+#obbyStick,#obbyJump{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom,0px));border-radius:50%;background:#0004;touch-action:none}
+#obbyStick{left:calc(20px + env(safe-area-inset-left,0px));width:120px;height:120px}
+#obbyKnob{position:absolute;inset:35px;border-radius:50%;background:#fffc}
+#obbyJump{right:calc(20px + env(safe-area-inset-right,0px));width:88px;height:88px;color:#fff;font-weight:700;font-size:16px}
+#obbyWin{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(320px,90vw);background:var(--panel);padding:20px;text-align:center;border-radius:6px;box-shadow:0 8px 40px #0006}
+#obbyWin h2{margin-bottom:8px}
+@media(hover:hover) and (pointer:fine){#obbyStick,#obbyJump{display:none}}
 </style>
 </head>
 <body>
@@ -132,7 +149,8 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 <div class="hello"><img id="me" alt="Your avatar"><div><strong>Hello, <span class="uname"></span></strong></div></div>
 <h1>Home</h1>
 <div class="head"><h2>My Friends (<span id="count">0</span>)</h2><button data-v="friends">See All ▸</button></div><div class="shelf friends" id="friendRow"></div>
-<div class="head"><h2>Games</h2></div><div class="shelf box"><p class="empty">There are no games yet.</p></div>
+<div class="head"><h2>Games</h2></div><div class="shelf box"><button class="card game" id="playObby"><i></i><b>Sky Obby</b><span>5 stages · Beat your best time</span></button></div>
+<div id="installBox"><div class="head"><h2>Get the app</h2></div><div class="row"><strong>Install Core on this device</strong><button class="btn" id="install">Install</button></div></div>
 </div>
 <div id="friendsView" hidden>
 <h1>Friends</h1>
@@ -176,8 +194,16 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 </div></main>
 </div>
 </div>
+<div id="obby" hidden>
+<canvas id="obbyCanvas" aria-label="Sky Obby game"></canvas>
+<div class="hud"><span id="obbyInfo"></span><button id="obbyExit">Exit</button></div>
+<div id="obbyStick" aria-hidden="true"><div id="obbyKnob"></div></div>
+<button id="obbyJump">Jump</button>
+<div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
+</div>
 <script src="vendor/three.min.js"></script>
 <script src="avatar.js"></script>
+<script src="obby.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 let user=null,data={friends:[],incoming:[],outgoing:[]},view="home";
@@ -228,6 +254,7 @@ async function load(){
 }
 const refresh=()=>load().catch(e=>$('status').textContent=e.message);
 function signedIn(d){
+  Obby.close();
   $('players').replaceChildren();
   user=d.username;data={friends:[],incoming:[],outgoing:[]};last="";view="home";
   $('gate').hidden=!!user;$('app').hidden=!user;$('status').textContent="";
@@ -334,6 +361,23 @@ $('authForm').onsubmit=async e=>{
   try{const d=await api(path,'POST',{username:$('u').value.trim(),password:$('p').value});$('authForm').reset();$('authMsg').textContent="";signedIn(d)}
   catch(x){$('authMsg').textContent=x.message}
 };
+$('playObby').onclick=()=>{
+  $('app').hidden=true;
+  const ok=Obby.open({...me.look,hat:me.hat},user,()=>{$('app').hidden=!user});
+  if(!ok){$('app').hidden=false;$('status').textContent="This device can't run 3D games."}
+};
+// Install as an app
+let installPrompt=null;
+const installed=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+$('installBox').hidden=!!installed;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e});
+addEventListener('appinstalled',()=>{$('installBox').hidden=true});
+$('install').onclick=async()=>{
+  if(installPrompt){installPrompt.prompt();installPrompt=null;return}
+  const ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  $('status').textContent=ios?"Tap the Share button, then Add to Home Screen.":"Open your browser's menu and choose Install app or Add to Home screen.";
+};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 setInterval(()=>{if(!document.hidden)refresh()},10000);
 api('/api/me').then(signedIn).catch(e=>{$('gate').hidden=false;$('authMsg').textContent=e.message});
 </script>
