@@ -21,7 +21,7 @@ const token = req => (/(?:^|; )core_session=([a-f0-9]{64})/.exec(req.headers.coo
 const cookie = (req, value, age) =>
   `core_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${req.secure ? '; Secure' : ''}`;
 
-const profile = u => ({ username: u.username, look: u.look, allowRequests: u.allow_requests });
+const profile = u => ({ username: u.username, look: u.look, allowRequests: u.allow_requests, admin: !!u.is_admin });
 const goodName = n => typeof n === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(n);
 const goodPassword = p => typeof p === 'string' && p.length >= 8 && Buffer.byteLength(p) <= 72;
 
@@ -35,7 +35,7 @@ async function currentUser(req) {
   const t = token(req);
   if (!t) return null;
   const r = await pool.query(
-    'SELECT u.id,u.username,u.look,u.allow_requests,u.password_hash FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()', [sha(t)]);
+    'SELECT u.id,u.username,u.look,u.allow_requests,u.password_hash,u.is_admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.banned', [sha(t)]);
   return r.rows[0] || null;
 }
 
@@ -57,7 +57,7 @@ app.post('/api/signup', limit, wrap(async (req, res) => {
     return res.status(400).json({ error: 'Passwords need 8 to 72 characters.' });
   const hash = await bcrypt.hash(password, 12);
   try {
-    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username,look,allow_requests', [username, hash]);
+    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username,look,allow_requests,is_admin', [username, hash]);
     await startSession(req, res, r.rows[0]);
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
@@ -71,6 +71,7 @@ app.post('/api/login', limit, wrap(async (req, res) => {
   const user = r.rows[0];
   if (!user || !(await bcrypt.compare(String(password || ''), user.password_hash)))
     return res.status(401).json({ error: 'Wrong username or password.' });
+  if (user.banned) return res.status(403).json({ error: 'This account is banned.' });
   await startSession(req, res, user);
 }));
 
@@ -149,7 +150,7 @@ app.patch('/api/settings', signedIn(async (req, res, me) => {
   try {
     const r = await pool.query(
       `UPDATE users SET username=COALESCE($2,username), look=COALESCE($3::jsonb,look), allow_requests=COALESCE($4,allow_requests)
-       WHERE id=$1 RETURNING username,look,allow_requests`, [me.id, username, saved, allowRequests]);
+       WHERE id=$1 RETURNING username,look,allow_requests,is_admin`, [me.id, username, saved, allowRequests]);
     res.json(profile(r.rows[0]));
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
@@ -177,18 +178,47 @@ app.delete('/api/account', limit, signedIn(async (req, res, me) => {
 // Profiles: visible to the player and their friends
 app.get('/api/users/:name', signedIn(async (req, res, me) => {
   const u = (await pool.query(
-    'SELECT id,username,look,bio,created_at FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
-  const allowed = u && (u.id === me.id ||
+    'SELECT id,username,look,bio,created_at,is_admin FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
+  const allowed = u && (me.is_admin || u.id === me.id ||
     (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount);
   if (!allowed) return res.status(404).json({ error: 'You can only view your own and your friends\' profiles.' });
   const n = await pool.query('SELECT count(*)::int AS n FROM friendships WHERE accepted AND $1 IN (requester_id,addressee_id)', [u.id]);
-  res.json({ username: u.username, look: u.look, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id });
+  res.json({ username: u.username, look: u.look, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id, admin: u.is_admin });
 }));
 
 app.put('/api/bio', signedIn(async (req, res, me) => {
   const { bio } = req.body || {};
   if (typeof bio !== 'string' || bio.length > 200) return res.status(400).json({ error: 'Keep it to 200 characters.' });
   await pool.query('UPDATE users SET bio=$2 WHERE id=$1', [me.id, bio.trim()]);
+  res.json({});
+}));
+
+// Admin tools. Make someone an admin in the Neon SQL editor:
+//   UPDATE users SET is_admin = true WHERE lower(username) = lower('theirname');
+const adminOnly = fn => signedIn(async (req, res, me) => {
+  if (!me.is_admin) return res.status(403).json({ error: 'Admins only.' });
+  await fn(req, res, me);
+});
+
+app.get('/api/admin/users', adminOnly(async (req, res) => {
+  const q = String(req.query.q || '').slice(0, 20).toLowerCase();
+  const { rows } = await pool.query(
+    `SELECT username,bio,banned,is_admin AS admin FROM users WHERE strpos(lower(username),$1)>0 OR $1=''
+     ORDER BY created_at DESC LIMIT 50`, [q]);
+  res.json({ users: rows });
+}));
+
+app.post('/api/admin/users/:name/:action', adminOnly(async (req, res) => {
+  const { name, action } = req.params;
+  const sql = {
+    ban: 'UPDATE users SET banned=true',
+    unban: 'UPDATE users SET banned=false',
+    clearbio: "UPDATE users SET bio=''"
+  }[action];
+  if (!Object.hasOwn({ ban: 1, unban: 1, clearbio: 1 }, action)) return res.status(404).json({ error: 'Unknown action.' });
+  const r = await pool.query(`${sql} WHERE lower(username)=lower($1) AND NOT is_admin RETURNING id`, [name]);
+  if (!r.rowCount) return res.status(400).json({ error: "That account can't be changed." });
+  if (action === 'ban') await pool.query('DELETE FROM sessions WHERE user_id=$1', [r.rows[0].id]);
   res.json({});
 }));
 

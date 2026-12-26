@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:0}[hidden]{display:none!important}</style>
 <title>Core</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="claude:search" content="Core is a 2017-style home page for a game platform, with a top bar, side menu, friends row, rows of sample games with ratings and a friends strip. Search games, open details and save favorites.">
 <style>
@@ -87,11 +89,15 @@ img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shad
 .about{flex:1;min-width:220px;overflow-wrap:anywhere}
 .about textarea{display:block;width:100%;font:inherit;padding:8px;margin-bottom:8px;border:1px solid var(--line);border-radius:3px}
 .link{color:var(--link);font-weight:700}
+.logo img{width:28px;height:28px;vertical-align:-6px;margin-right:8px}
+.tag{font-size:11px;letter-spacing:.04em;background:#ffb020;color:#1d2222;border-radius:3px;padding:2px 6px;margin-left:8px;vertical-align:middle}
+.tag.red{background:#b3261e;color:#fff}
+.row small{display:block;font-weight:400;color:var(--muted)}
 </style>
 </head>
 <body>
 <div id="gate" hidden><form id="authForm">
-<span class="logo">CORE</span><h1>Log in or sign up</h1>
+<span class="logo"><img src="icon.svg" alt="">CORE</span><h1>Log in or sign up</h1>
 <label for="u">Username</label><input id="u" autocomplete="username" maxlength="20" required>
 <label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>
 <small>New here? Pick a username (3 to 20 letters, numbers or _) and a password of 8 or more characters, then press Sign up.</small>
@@ -99,8 +105,8 @@ img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shad
 <p id="authMsg" role="alert"></p></form></div>
 <div id="app" hidden>
 <header class="edge">
-<span class="logo">CORE</span>
-<nav><button data-v="home">Games</button><button data-v="profile">Profile</button><button data-v="friends">Friends</button><button data-v="avatar">Avatar</button><button data-v="settings">Settings</button></nav>
+<span class="logo"><img src="icon.svg" alt="">CORE</span>
+<nav><button data-v="home">Games</button><button data-v="profile">Profile</button><button data-v="friends">Friends</button><button data-v="avatar">Avatar</button><button data-v="settings">Settings</button><button data-v="admin" class="adm" hidden>Admin</button></nav>
 <span class="coins">◆ 0 Bits</span><button id="auth">Log out</button>
 </header>
 <div class="shell">
@@ -111,6 +117,7 @@ img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shad
 <li><button data-v="friends">Friends <span class="n" id="badge" hidden></span></button></li>
 <li><button data-v="avatar">Avatar</button></li>
 <li><button data-v="settings">Settings</button></li>
+<li class="adm" hidden><button data-v="admin">Admin</button></li>
 </ul></aside>
 <main><div class="col">
 <div id="homeView">
@@ -129,6 +136,11 @@ img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shad
 <div class="studio"><canvas id="pModel" width="300" height="380" tabindex="0" role="img" aria-label="3D avatar. Drag or use arrow keys to turn it."></canvas>
 <div class="about"><p id="pStats"></p><h2>About</h2><p id="pBio"></p>
 <form id="bioForm"><textarea id="bio" maxlength="200" rows="4" aria-label="About me" placeholder="Write something about yourself. Your friends can see it."></textarea><button class="btn">Save</button></form></div></div>
+</div>
+<div id="adminView" hidden>
+<h1>Admin</h1>
+<form id="findForm" class="row set"><input id="find" placeholder="Search players" aria-label="Search players" maxlength="20"><button class="btn">Search</button></form>
+<div id="players"></div>
 </div>
 <div id="avatarView" hidden>
 <h1>Avatar</h1>
@@ -182,7 +194,7 @@ function list(title,names,buttons,empty){
   return s;
 }
 function render(){
-  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";$('profileView').hidden=view!=="profile";
+  $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";$('profileView').hidden=view!=="profile";$('adminView').hidden=view!=="admin";
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;
@@ -216,11 +228,26 @@ async function openProfile(name){
   try{
     const p=await api('/api/users/'+encodeURIComponent(name));
     if(asked!==name)return;
-    $('pName').textContent=p.username;pViewer.set(p.look);
+    $('pName').textContent=p.username;if(p.admin)$('pName').append(el('span','tag','Admin'));pViewer.set(p.look);
     $('pStats').textContent=`Friends: ${p.friends} · Joined ${new Date(p.joined).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}`;
     $('pBio').textContent=p.mine?"":p.bio||"Nothing here yet.";$('bio').value=p.bio;$('bioForm').hidden=!p.mine;
   }catch(e){$('status').textContent=e.message}
 }
+async function loadPlayers(){
+  try{
+    const {users}=await api('/api/admin/users?q='+encodeURIComponent($('find').value.trim()));
+    $('players').replaceChildren(...users.map(u=>{
+      const row=el('div','row'),who=el('strong'),open=el('button','link',u.username);
+      open.onclick=()=>openProfile(u.username);who.append(open);
+      if(u.admin)who.append(el('span','tag','Admin'));if(u.banned)who.append(el('span','tag red','Banned'));
+      if(u.bio)who.append(el('small','',u.bio));row.append(who);
+      if(!u.admin)for(const [label,action,show] of [["Clear about","clearbio",u.bio],[u.banned?"Unban":"Ban",u.banned?"unban":"ban",true]]){
+        if(!show)continue;const b=el('button','btn alt',label);
+        b.onclick=async()=>{if(await save(`/api/admin/users/${encodeURIComponent(u.username)}/${action}`,'POST',{},label+": done."))loadPlayers()};row.append(b)}
+      return row}));
+  }catch(e){$('status').textContent=e.message}
+}
+$('findForm').onsubmit=e=>{e.preventDefault();loadPlayers()};
 $('bioForm').onsubmit=e=>{e.preventDefault();save('/api/bio','PUT',{bio:$('bio').value},"Profile saved.")};
 let draft=Avatar.full();const studio=Avatar.viewer($('model'));
 function showLook(){studio.set(draft);document.querySelectorAll('#parts input').forEach(i=>i.value=draft[i.dataset.part])}
@@ -231,6 +258,7 @@ for(const [part,label] of [['head','Head'],['torso','Body'],['arms','Arms and ha
 $('saveLook').onclick=()=>setting({look:draft},"Avatar saved.");
 function applyMe(d){
   me=d;user=d.username;
+  document.querySelectorAll('.adm').forEach(e=>e.hidden=!d.admin);$('players').replaceChildren();
   document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
   $('me').src=Avatar.picture(d.look);draft=Avatar.full(d.look);showLook();$('newName').value=user;$('allow').checked=d.allowRequests;
 }
@@ -251,7 +279,7 @@ function theme(on){on?document.documentElement.dataset.theme="dark":delete docum
 let dark=false;try{dark=localStorage.getItem('core-dark')==="1"}catch(e){}
 theme(dark);
 $('dark').onchange=()=>{theme($('dark').checked);try{localStorage.setItem('core-dark',$('dark').checked?"1":"0")}catch(e){}};
-document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;$('status').textContent="";render();refresh();scrollTo(0,0)});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;if(view==="admin")loadPlayers();$('status').textContent="";render();refresh();scrollTo(0,0)});
 $('addForm').onsubmit=async e=>{e.preventDefault();const n=$('addName').value.trim();if(n&&await act(n,'POST'))$('addName').value=""};
 $('auth').onclick=async()=>{try{await api('/api/logout','POST');signedIn({username:null})}catch(e){$('status').textContent=e.message}};
 $('authForm').onsubmit=async e=>{
