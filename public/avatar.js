@@ -16,6 +16,28 @@ const Avatar = (() => {
     return new THREE.CanvasTexture(c);
   }
 
+  // Hats sit on top of the head (its top is at y = 4.12)
+  function hat(name, add) {
+    const cyl = (a, b, h, n = 6) => new THREE.CylinderGeometry(a, b, h, n);
+    const turn = Math.PI / 6;
+    if (name === 'cap') {
+      add(cyl(.55, .7, .3), '#d94b3d', 0, 4.2, 0, turn);
+      add(new THREE.BoxGeometry(.7, .08, .5), '#d94b3d', 0, 4.1, .75);
+    } else if (name === 'headphones') {
+      add(new THREE.BoxGeometry(1.45, .14, .2), '#262b33', 0, 4.2, 0);
+      [-.7, .7].forEach(x => add(new THREE.BoxGeometry(.22, .55, .48), '#7b5cd6', x, 3.82, 0));
+    } else if (name === 'antenna') {
+      add(cyl(.04, .04, .4), '#8a949c', 0, 4.3, 0);
+      add(new THREE.OctahedronGeometry(.17), '#38d6c4', 0, 4.58, 0);
+    } else if (name === 'crown') {
+      add(cyl(.56, .5, .22), '#ffb020', 0, 4.22, 0, turn);
+      for (let i = 0; i < 6; i++) {
+        const a = i * Math.PI / 3;
+        add(new THREE.ConeGeometry(.12, .28, 4), '#ffb020', Math.sin(a) * .45, 4.46, Math.cos(a) * .45);
+      }
+    }
+  }
+
   function build(look) {
     const c = full(look), g = new THREE.Group();
     const mat = col => new THREE.MeshStandardMaterial({ color: col, roughness: .65, flatShading: true });
@@ -34,6 +56,9 @@ const Avatar = (() => {
     g.userData.shut = shut;
     face.position.set(0, 3.6, .66 * Math.cos(Math.PI / 6) + .004); g.add(face);
     const head = [g.children[0], face], arms = [[], []];
+    const before = g.children.length;
+    hat(c.hat, add);
+    head.push(...g.children.slice(before));
     // body: tapered, wide at the shoulders
     const torso = new THREE.CylinderGeometry(1.1, .9, 1.45, 4); torso.rotateY(Math.PI / 4);
     add(torso, c.torso, 0, 2.38, 0, 0, .65);
@@ -90,7 +115,7 @@ const Avatar = (() => {
       try {
         if (!shot) { shot = new THREE.WebGLRenderer({ antialias: true, alpha: true }); shot.setSize(192, 192); }
         const { s, model } = scene(look); model.rotation.y = .35;
-        const close = camera(1); close.position.set(0, 3.55, 3.7); close.lookAt(0, 3.45, 0);
+        const close = camera(1); close.position.set(0, 3.7, 4.2); close.lookAt(0, 3.6, 0);
         shot.render(s, close); cache.set(key, shot.domElement.toDataURL()); dispose(model);
       } catch (e) { return ''; }
     }
