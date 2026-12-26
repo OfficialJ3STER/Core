@@ -12,7 +12,7 @@ Server files sit at the top level. Everything the browser loads goes in `public/
 
 ## Windows app
 Players download `public/download/Core.exe` from a game's page. Playing only works in the app.
-The app opens https://core-ihpe.onrender.com in an Edge app window, so site updates need no new download.
+The app opens https://core-ihpe.onrender.com in its own window, so site updates need no new download.
 Opening it once lets the website Play button launch it through a core:// link.
 Its source is in `app/`.
 

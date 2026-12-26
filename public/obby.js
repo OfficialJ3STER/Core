@@ -4,6 +4,15 @@ const Obby = (() => {
   const HALF = .45, TALL = 1.7, SPEED = 7, JUMP = 11, GRAVITY = 30, STEP = 1 / 120;
   let renderer, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
+  let allowLock = true; // players can turn shift lock off in the menu
+  try { allowLock = localStorage.getItem('core-shiftlock') !== '0'; } catch (e) {}
+  function lockSetting(on) {
+    allowLock = on;
+    try { localStorage.setItem('core-shiftlock', on ? '1' : '0'); } catch (e) {}
+    if (!on) shiftLock(false);
+    $('obbyLock').hidden = !on;
+    $('obbyShiftSetting').textContent = `Shift lock: ${on ? 'On' : 'Off'}`;
+  }
   let focus = null, wanted = 11; // smoothed camera
   let debris = [], dead = 0, lock = false, menu = false, unlockedAt = 0, me = '';
   let pitch = .4, dist = 11; // camera angle up/down and zoom
@@ -127,6 +136,7 @@ const Obby = (() => {
     try { const r = c.requestPointerLock(); if (r) r.catch(() => {}); } catch (e) {}
   }
   function shiftLock(on) {
+    on = on && allowLock;
     lock = on; $('obbyAim').hidden = !on; $('obbyLock').setAttribute('aria-pressed', on);
     if (on) grab(); else unlock();
   }
@@ -363,6 +373,7 @@ const Obby = (() => {
     addEventListener('mousemove', e => { if (running && !menu && document.pointerLockElement) turn(e.movementX, e.movementY); });
     $('obbyMenuButton').onclick = () => showMenu(!menu);
     $('obbyLock').onclick = e => { e.currentTarget.blur(); shiftLock(!lock); };
+    $('obbyShiftSetting').onclick = () => lockSetting(!allowLock);
     $('obbyResume').onclick = () => showMenu(false);
     $('obbyReset').onclick = () => { showMenu(false); die(); };
     $('obbyLeave').onclick = close;
@@ -415,7 +426,7 @@ const Obby = (() => {
     level();
     model = Avatar.build(look); model.scale.setScalar(.42); model.rotation.y = Math.PI; scene.add(model);
     p = new THREE.Vector3(); v = new THREE.Vector3();
-    $('obby').hidden = false; running = true; shiftLock(false); showMenu(false); restart();
+    $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); showMenu(false); restart();
     model.rotation.y = Math.PI;
     pitch = .4; dist = wanted = 11; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;

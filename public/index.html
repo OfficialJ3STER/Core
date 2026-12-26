@@ -128,6 +128,12 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 #obbyKnob{position:absolute;inset:35px;border-radius:50%;background:#fffc}
 #obbyJump{right:calc(20px + env(safe-area-inset-right,0px));width:88px;height:88px;color:#fff;font-weight:700;font-size:16px}
 #obbyWin{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(320px,90vw);background:var(--panel);padding:20px;text-align:center;border-radius:6px;box-shadow:0 8px 40px #0006}
+#obbyLock[aria-pressed="true"]{background:#e8761c}
+#obbyAim{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;pointer-events:none}
+#obbyMenu{position:absolute;inset:0;background:#0008;display:grid;place-items:center}
+#obbyMenu>div{width:min(340px,90vw);max-height:90%;overflow:auto;background:var(--panel);padding:18px;border-radius:6px;text-align:center}
+#obbyPlayers{list-style:none;padding:0;text-align:left}
+#obbyPlayers li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
 #obbyWin h2{margin-bottom:8px}
 @media(hover:hover) and (pointer:fine){#obbyStick,#obbyJump{display:none}}
 #app{min-height:100vh;display:flex;flex-direction:column}
@@ -185,7 +191,7 @@ h1 img.check{width:24px;height:24px}
 <button class="btn" id="playObby">▶ Play</button>
 <div id="getApp" hidden><p role="alert"><b>Opening Core… If nothing happens, you need the Core app for Windows.</b></p>
 <a class="btn" href="download/Core.exe" download>Download Core.exe</a>
-<p>Already have it? Choose Open if your browser asks. If you downloaded Core before today, download it again. Open the file once, log in, and the Play button here will work. If Windows shows a blue warning, choose More info, then Run anyway.</p></div>
+<p>Already have it? Choose Open if your browser asks. If your Core.exe is older than this update, download it again. Open the file once, log in, and the Play button here will work. If Windows shows a blue warning, choose More info, then Run anyway.</p></div>
 </div></div>
 </div>
 <div id="friendsView" hidden>
@@ -215,7 +221,8 @@ h1 img.check{width:24px;height:24px}
 <div id="avatarView" hidden>
 <h1>Avatar</h1>
 <div class="studio"><canvas id="model" width="300" height="380" tabindex="0" role="img" aria-label="Your 3D avatar. Drag or use arrow keys to turn it."></canvas>
-<div><p>Drag your avatar to turn it.</p><div id="parts"></div><button class="btn" id="saveLook">Save avatar</button></div></div>
+<div><p>Drag your avatar to turn it.</p><div id="parts"></div><button class="btn" id="saveLook">Save avatar</button><p><small>Shirts cover your body and arm colors.</small></p></div></div>
+<div class="head"><h2>Your items</h2><button data-v="shop">Get more ▸</button></div><div id="wardrobe"></div>
 </div>
 <div id="settingsView" hidden>
 <h1>Settings</h1>
@@ -240,7 +247,7 @@ h1 img.check{width:24px;height:24px}
 <button id="obbyJump">Jump</button>
 <div id="obbyAim" hidden></div>
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div><h2>Players</h2><ul id="obbyPlayers"></ul>
-<button class="btn" id="obbyResume">Resume</button><button class="btn" id="obbyReset">Reset</button><button class="btn alt" id="obbyLeave">Leave</button></div></div>
+<p><button class="btn alt" id="obbyShiftSetting"></button></p><button class="btn" id="obbyResume">Resume</button><button class="btn" id="obbyReset">Reset</button><button class="btn alt" id="obbyLeave">Leave</button></div></div>
 <div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
 </div>
 <script src="vendor/three.min.js"></script>
@@ -352,9 +359,35 @@ async function loadPlayers(){
 const SLOTS={hat:"Hats",face:"Faces",shirt:"Shirts",back:"Back"};
 let shop=null,tab="hat";
 async function openShop(keepView){
-  try{shop=await api('/api/shop');applyMe(await api('/api/me'));if(!keepView)loadShop()}catch(e){$('status').textContent=e.message}
+  try{shop=await api('/api/shop');applyMe(await api('/api/me'));if(!keepView){loadShop();loadWardrobe()}}catch(e){$('status').textContent=e.message}
 }
 const wearing=slot=>slot==='hat'?me.hat:(me.wear||{})[slot];
+function loadWardrobe(){
+  if(!shop)return;
+  const sections=Object.entries(SLOTS).flatMap(([slot,label])=>{
+    const mine=Object.entries(shop.items).filter(([id,it])=>it.slot===slot&&shop.owned.includes(id));
+    if(!mine.length)return [];
+    const grid=el('div','shelf');
+    grid.append(...mine.map(([id,it])=>{
+      const card=el('div','card'),img=el('img','pic');img.alt="";
+      img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[slot]:id},slot==='shirt'?'front':slot==='back'?'back':undefined);
+      const on=wearing(slot)===id,b=el('button','btn',on?"Take off":"Wear");
+      b.onclick=async()=>{
+        b.disabled=true;const colors={...draft};
+        const d=await save('/api/wear','PUT',{slot,item:on?null:id},on?"Taken off.":"Wearing it.");
+        if(!d){b.disabled=false;return}
+        applyMe(d);
+        // keep color changes that haven't been saved yet
+        for(const part of ['head','torso','arms','legs'])draft[part]=colors[part];
+        showLook();
+      };
+      card.append(img,el('b','',it.name));
+      if(shop.serials[id])card.append(el('span','',`Limited #${shop.serials[id]}`));
+      card.append(b);return card}));
+    return [el('h2','',label),grid];
+  });
+  $('wardrobe').replaceChildren(...(sections.length?sections:[el('p','empty',"You don't own any items yet. Get some in the Shop.")]));
+}
 function loadShop(){
   if(!shop)return;
   const ready=Date.now()>=me.nextDaily;
@@ -405,7 +438,7 @@ function applyMe(d){
   document.querySelectorAll('.uname').forEach(e=>{if(d.verified)e.append(check())});
   document.querySelectorAll('.uname').forEach(e=>{if(d.admin)e.append(adminIcon())});
   $('me').src=Avatar.picture(d.look);draft=Avatar.full({...d.look,...d.wear,hat:d.hat});showLook();$('me').src=Avatar.picture(draft);
-  $('corium').textContent=d.corium.toLocaleString();if(view==="shop")loadShop();$('newName').value=user;$('allow').checked=d.allowRequests;
+  $('corium').textContent=d.corium.toLocaleString();if(view==="shop")loadShop();if(view==="avatar")loadWardrobe();$('newName').value=user;$('allow').checked=d.allowRequests;
 }
 async function save(url,method,body,done){
   try{const d=await api(url,method,body);$('status').textContent=done;return d}
@@ -424,7 +457,7 @@ function theme(on){on?document.documentElement.dataset.theme="dark":delete docum
 let dark=false;try{dark=localStorage.getItem('core-dark')==="1"}catch(e){}
 theme(dark);
 $('dark').onchange=()=>{theme($('dark').checked);try{localStorage.setItem('core-dark',$('dark').checked?"1":"0")}catch(e){}};
-document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;if(location.hash)history.replaceState(null,'',location.pathname);if(view==="admin"){loadPlayers();loadItems()}if(view==="shop")openShop();$('status').textContent="";render();refresh();scrollTo(0,0)});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;if(location.hash)history.replaceState(null,'',location.pathname);if(view==="admin"){loadPlayers();loadItems()}if(view==="shop"||view==="avatar")openShop();$('status').textContent="";render();refresh();scrollTo(0,0)});
 $('addForm').onsubmit=async e=>{e.preventDefault();const n=$('addName').value.trim();if(n&&await act(n,'POST'))$('addName').value=""};
 $('auth').onclick=async()=>{try{await api('/api/logout','POST');signedIn({username:null})}catch(e){$('status').textContent=e.message}};
 $('authForm').onsubmit=async e=>{
@@ -459,7 +492,7 @@ setInterval(()=>{if(user&&view==="game"&&!document.hidden&&!$('app').hidden)load
 $('playObby').onclick=()=>{
   if(!inApp){openApp();$('getApp').hidden=false;return}
   $('app').hidden=true;
-  const ok=Obby.open({...me.look,hat:me.hat},user,()=>{$('app').hidden=!user});
+  const ok=Obby.open({...me.look,...me.wear,hat:me.hat},user,()=>{$('app').hidden=!user});
   if(!ok){$('app').hidden=false;$('status').textContent="This device can't run 3D games."}
 };
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
