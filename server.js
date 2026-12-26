@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
 const multiplayer = require('./mp');
+const ITEMS = require('./items');
 let mp;
 
 if (!process.env.DATABASE_URL) { console.error('Set DATABASE_URL to your Neon connection string.'); process.exit(1); }
@@ -23,7 +24,7 @@ const token = req => (/(?:^|; )core_session=([a-f0-9]{64})/.exec(req.headers.coo
 const cookie = (req, value, age) =>
   `core_session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${req.secure ? '; Secure' : ''}`;
 
-const profile = u => ({ username: u.username, look: u.look, allowRequests: u.allow_requests, admin: !!u.is_admin, corium: u.corium, hat: u.hat,
+const profile = u => ({ username: u.username, look: u.look, allowRequests: u.allow_requests, admin: !!u.is_admin, verified: !!u.verified, corium: u.corium, hat: u.hat, wear: u.wear || {},
   nextDaily: u.last_daily ? +new Date(u.last_daily) + 86400000 : 0 });
 const goodName = n => typeof n === 'string' && /^[A-Za-z0-9_]{3,20}$/.test(n);
 const goodPassword = p => typeof p === 'string' && p.length >= 8 && Buffer.byteLength(p) <= 72;
@@ -43,7 +44,7 @@ async function currentUser(req) {
   const t = token(req);
   if (!t) return null;
   const r = await pool.query(
-    'SELECT u.id,u.username,u.look,u.allow_requests,u.password_hash,u.is_admin,u.corium,u.hat,u.last_daily FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.banned', [sha(t)]);
+    'SELECT u.id,u.username,u.look,u.allow_requests,u.password_hash,u.is_admin,u.corium,u.hat,u.wear,u.verified,u.last_daily FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.banned', [sha(t)]);
   const user = r.rows[0] || null;
   if (user) seen.set(user.id, Date.now());
   return user;
@@ -67,7 +68,7 @@ app.post('/api/signup', limit, wrap(async (req, res) => {
     return res.status(400).json({ error: 'Passwords need 8 to 72 characters.' });
   const hash = await bcrypt.hash(password, 12);
   try {
-    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username,look,allow_requests,is_admin,corium,hat,last_daily', [username, hash]);
+    const r = await pool.query('INSERT INTO users (username,password_hash) VALUES ($1,$2) RETURNING id,username,look,allow_requests,is_admin,corium,hat,wear,verified,last_daily', [username, hash]);
     await startSession(req, res, r.rows[0]);
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
@@ -114,13 +115,14 @@ const PAIR = '((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND add
 
 app.get('/api/friends', signedIn(async (req, res, me) => {
   const { rows } = await pool.query(
-    `SELECT u.id, u.username, COALESCE(u.look,'{}'::jsonb) || jsonb_build_object('hat',u.hat) AS look, f.accepted, f.requester_id=$1 AS sent FROM friendships f
+    `SELECT u.id, u.username, u.verified, COALESCE(u.look,'{}'::jsonb) || u.wear || jsonb_build_object('hat',u.hat) AS look, f.accepted, f.requester_id=$1 AS sent FROM friendships f
      JOIN users u ON u.id = CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END
      WHERE $1 IN (f.requester_id, f.addressee_id) ORDER BY lower(u.username)`, [me.id]);
   res.json({
     friends: rows.filter(r => r.accepted).map(r => r.username),
     incoming: rows.filter(r => !r.accepted && !r.sent).map(r => r.username),
     outgoing: rows.filter(r => !r.accepted && r.sent).map(r => r.username),
+    verified: rows.filter(r => r.verified).map(r => r.username),
     looks: Object.fromEntries(rows.map(r => [r.username, r.look])),
     // only accepted friends can see whether you're online
     status: Object.fromEntries(rows.filter(r => r.accepted).map(r => [r.username, status(r.id)]))
@@ -167,7 +169,7 @@ app.patch('/api/settings', signedIn(async (req, res, me) => {
   try {
     const r = await pool.query(
       `UPDATE users SET username=COALESCE($2,username), look=COALESCE($3::jsonb,look), allow_requests=COALESCE($4,allow_requests)
-       WHERE id=$1 RETURNING username,look,allow_requests,is_admin,corium,hat,last_daily`, [me.id, username, saved, allowRequests]);
+       WHERE id=$1 RETURNING username,look,allow_requests,is_admin,corium,hat,wear,verified,last_daily`, [me.id, username, saved, allowRequests]);
     res.json(profile(r.rows[0]));
   } catch (e) {
     if (e.code === '23505') return res.status(409).json({ error: 'That username is taken.' });
@@ -197,12 +199,12 @@ app.delete('/api/account', limit, signedIn(async (req, res, me) => {
 // Profiles: visible to the player and their friends
 app.get('/api/users/:name', signedIn(async (req, res, me) => {
   const u = (await pool.query(
-    'SELECT id,username,look,hat,bio,created_at,is_admin FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
+    'SELECT id,username,look,hat,wear,verified,bio,created_at,is_admin FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
   const allowed = u && (me.is_admin || u.id === me.id ||
     (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount);
   if (!allowed) return res.status(404).json({ error: 'You can only view your own and your friends\' profiles.' });
   const n = await pool.query('SELECT count(*)::int AS n FROM friendships WHERE accepted AND $1 IN (requester_id,addressee_id)', [u.id]);
-  res.json({ username: u.username, look: { ...u.look, hat: u.hat }, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id, admin: u.is_admin,
+  res.json({ username: u.username, look: { ...u.look, ...u.wear, hat: u.hat }, verified: u.verified, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id, admin: u.is_admin,
     status: u.id === me.id || (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount ? status(u.id) : null });
 }));
 
@@ -215,7 +217,6 @@ app.put('/api/bio', signedIn(async (req, res, me) => {
 
 // Corium and the shop. Corium is in-game only and can't be bought.
 const DAILY = 50;
-const ITEMS = { cap: 50, headphones: 120, antenna: 200, crown: 500 };
 const fresh = async id => profile((await pool.query('SELECT * FROM users WHERE id=$1', [id])).rows[0]);
 
 app.post('/api/daily', signedIn(async (req, res, me) => {
@@ -226,20 +227,49 @@ app.post('/api/daily', signedIn(async (req, res, me) => {
   res.json(await fresh(me.id));
 }));
 
-const owned = async id => (await pool.query('SELECT item FROM owned_items WHERE user_id=$1', [id])).rows.map(r => r.item);
-app.get('/api/shop', signedIn(async (req, res, me) => res.json({ items: ITEMS, owned: await owned(me.id), daily: DAILY })));
+const owned = async id => (await pool.query('SELECT item,serial FROM owned_items WHERE user_id=$1', [id])).rows;
+const limiteds = async () => Object.fromEntries((await pool.query('SELECT * FROM limited_items')).rows.map(r => [r.item, r]));
+
+app.get('/api/shop', signedIn(async (req, res, me) => {
+  const lim = await limiteds(), mine = await owned(me.id);
+  const items = Object.fromEntries(Object.entries(ITEMS).map(([id, it]) => [id, lim[id]
+    ? { ...it, price: lim[id].price, limited: true, stock: lim[id].stock, left: Math.max(0, lim[id].stock - lim[id].sold) }
+    : it]));
+  res.json({ items, owned: mine.map(r => r.item), serials: Object.fromEntries(mine.filter(r => r.serial).map(r => [r.item, r.serial])), daily: DAILY });
+}));
+
+// Put an item on, or take a slot off (item = null)
+const equip = (db, id, slot, item) => slot === 'hat'
+  ? db.query('UPDATE users SET hat=$2 WHERE id=$1', [id, item])
+  : db.query('UPDATE users SET wear = CASE WHEN $3::text IS NULL THEN wear - $2::text ELSE wear || jsonb_build_object($2::text,$3::text) END WHERE id=$1', [id, slot, item]);
 
 app.post('/api/shop/:item', signedIn(async (req, res, me) => {
   const { item } = req.params;
   if (!Object.hasOwn(ITEMS, item)) return res.status(404).json({ error: 'Unknown item.' });
   const db = await pool.connect();
+  const fail = async error => { await db.query('ROLLBACK'); res.status(409).json({ error }); };
   try {
     await db.query('BEGIN');
-    const added = await db.query('INSERT INTO owned_items VALUES ($1,$2) ON CONFLICT DO NOTHING', [me.id, item]);
-    const paid = added.rowCount && (await db.query(
-      'UPDATE users SET corium=corium-$2, hat=$3 WHERE id=$1 AND corium>=$2', [me.id, ITEMS[item], item])).rowCount;
-    await db.query(paid ? 'COMMIT' : 'ROLLBACK');
-    if (!paid) return res.status(409).json({ error: added.rowCount ? "You don't have enough Corium." : 'You already own that.' });
+    const added = await db.query('INSERT INTO owned_items (user_id,item) VALUES ($1,$2) ON CONFLICT DO NOTHING', [me.id, item]);
+    if (!added.rowCount) return await fail('You already own that.');
+    let price = ITEMS[item].price;
+    // locks the row, so two people can't both buy the last copy
+    const lim = (await db.query('SELECT * FROM limited_items WHERE item=$1 FOR UPDATE', [item])).rows[0];
+    if (lim) {
+      if (lim.sold >= lim.stock) return await fail('Sold out.');
+      price = lim.price;
+    }
+    // don't charge more than the price the player saw
+    const seen = (req.body || {}).price;
+    if (price !== seen) return await fail('The price changed. Check it and try again.');
+    const paid = await db.query('UPDATE users SET corium=corium-$2 WHERE id=$1 AND corium>=$2', [me.id, price]);
+    if (!paid.rowCount) return await fail("You don't have enough Corium.");
+    if (lim) {
+      await db.query('UPDATE limited_items SET sold=sold+1 WHERE item=$1', [item]);
+      await db.query('UPDATE owned_items SET serial=$3 WHERE user_id=$1 AND item=$2', [me.id, item, lim.sold + 1]);
+    }
+    await equip(db, me.id, ITEMS[item].slot, item);
+    await db.query('COMMIT');
   } catch (e) {
     await db.query('ROLLBACK').catch(() => {});
     throw e;
@@ -247,11 +277,12 @@ app.post('/api/shop/:item', signedIn(async (req, res, me) => {
   res.json(await fresh(me.id));
 }));
 
-// Wear an owned hat, or take it off
-app.put('/api/hat', signedIn(async (req, res, me) => {
-  const item = (req.body || {}).item || null;
-  if (item && !(await owned(me.id)).includes(item)) return res.status(403).json({ error: "You don't own that." });
-  await pool.query('UPDATE users SET hat=$2 WHERE id=$1', [me.id, item]);
+app.put('/api/wear', signedIn(async (req, res, me) => {
+  const { slot, item = null } = req.body || {};
+  if (!['hat', 'face', 'shirt', 'back'].includes(slot)) return res.status(400).json({ error: 'Unknown slot.' });
+  if (item !== null && !(Object.hasOwn(ITEMS, item) && ITEMS[item].slot === slot && (await owned(me.id)).some(r => r.item === item)))
+    return res.status(403).json({ error: "You don't own that." });
+  await equip(pool, me.id, slot, item);
   res.json(await fresh(me.id));
 }));
 
@@ -275,9 +306,29 @@ app.post('/api/admin/users/:name/corium', adminOnly(async (req, res) => {
 app.get('/api/admin/users', adminOnly(async (req, res) => {
   const q = String(req.query.q || '').slice(0, 20).toLowerCase();
   const { rows } = await pool.query(
-    `SELECT username,bio,banned,is_admin AS admin FROM users WHERE strpos(lower(username),$1)>0 OR $1=''
+    `SELECT username,bio,banned,verified,is_admin AS admin FROM users WHERE strpos(lower(username),$1)>0 OR $1=''
      ORDER BY created_at DESC LIMIT 50`, [q]);
   res.json({ users: rows });
+}));
+
+// Make an item limited (only so many copies), or make it normal again
+app.put('/api/admin/limited/:item', adminOnly(async (req, res) => {
+  const { item } = req.params, { stock, price } = req.body || {};
+  if (!Object.hasOwn(ITEMS, item)) return res.status(404).json({ error: 'Unknown item.' });
+  const ok = n => Number.isInteger(n) && n >= 1 && n <= 1000000000;
+  if (!ok(stock) || !ok(price)) return res.status(400).json({ error: 'Enter whole numbers for copies and price.' });
+  await pool.query('INSERT INTO limited_items (item,stock,price) VALUES ($1,$2,$3) ON CONFLICT (item) DO UPDATE SET stock=$2, price=$3', [item, stock, price]);
+  res.json({});
+}));
+app.delete('/api/admin/limited/:item', adminOnly(async (req, res) => {
+  await pool.query('DELETE FROM limited_items WHERE item=$1', [req.params.item]);
+  res.json({});
+}));
+
+app.post('/api/admin/users/:name/verify', adminOnly(async (req, res) => {
+  const r = await pool.query('UPDATE users SET verified=$2 WHERE lower(username)=lower($1)', [req.params.name, (req.body || {}).verified === true]);
+  if (!r.rowCount) return res.status(404).json({ error: 'No player has that username.' });
+  res.json({});
 }));
 
 app.post('/api/admin/users/:name/:action', adminOnly(async (req, res) => {

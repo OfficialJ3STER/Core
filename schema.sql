@@ -37,3 +37,12 @@ CREATE TABLE IF NOT EXISTS owned_items (
   item text NOT NULL,
   PRIMARY KEY (user_id, item)
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS verified boolean NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS wear jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE owned_items ADD COLUMN IF NOT EXISTS serial int;
+CREATE TABLE IF NOT EXISTS limited_items (
+  item text PRIMARY KEY,
+  stock int NOT NULL,
+  price int NOT NULL,
+  sold int NOT NULL DEFAULT 0
+);

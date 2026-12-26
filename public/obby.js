@@ -4,6 +4,7 @@ const Obby = (() => {
   const HALF = .45, TALL = 1.7, SPEED = 7, JUMP = 11, GRAVITY = 30, STEP = 1 / 120;
   let renderer, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
+  let focus = null, wanted = 11; // smoothed camera
   let debris = [], dead = 0, lock = false, menu = false, unlockedAt = 0, me = '';
   let pitch = .4, dist = 11; // camera angle up/down and zoom
   let yaw = 0, keys = {}, stick = { x: 0, y: 0 }, bestKey, onExit;
@@ -112,8 +113,10 @@ const Obby = (() => {
   // Standing still breathes and blinks; otherwise run or jump
   function pose(m, moving, air, offset) {
     const t = performance.now() / 1000 + offset;
-    m.userData.walk(clock * 11, moving ? 1 : 0, air);
-    if (!moving && !air) m.userData.idle(t); else m.userData.blink(t % 3.6 > 3.45);
+    const u = m.userData;
+    u.amount = (u.amount || 0) + ((moving ? 1 : 0) - (u.amount || 0)) * .15;
+    u.walk(clock * 11, u.amount, air);
+    if (u.amount < .05 && !air) u.idle(t); else m.userData.blink(t % 3.6 > 3.45);
   }
 
   // Shift lock: the mouse turns the camera and your character faces the same way
@@ -149,7 +152,7 @@ const Obby = (() => {
   }
 
   function respawn() {
-    dead = 0; sweep(model); model.visible = true;
+    dead = 0; focus = null; sweep(model); model.visible = true;
     p.copy(checks[stage].spawn); v.set(0, 0, 0); ground = null; coyote = buffer = 0; yaw = 0;
   }
   function restart() {
@@ -186,8 +189,10 @@ const Obby = (() => {
     let side = stick.x + (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
     let fwd = -stick.y + (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const len = Math.max(1, Math.hypot(side, fwd)); side /= len; fwd /= len;
-    v.x = (side * Math.cos(yaw) - fwd * Math.sin(yaw)) * SPEED;
-    v.z = (-side * Math.sin(yaw) - fwd * Math.cos(yaw)) * SPEED;
+    // speed up and slow down over a moment instead of instantly
+    const ease = Math.min(1, STEP * (ground ? 11 : 7));
+    v.x += ((side * Math.cos(yaw) - fwd * Math.sin(yaw)) * SPEED - v.x) * ease;
+    v.z += ((-side * Math.sin(yaw) - fwd * Math.cos(yaw)) * SPEED - v.z) * ease;
 
     coyote = ground ? .1 : coyote - STEP; buffer -= STEP;
     if (buffer > 0 && coyote > 0) { v.y = JUMP; buffer = coyote = 0; }
@@ -213,20 +218,25 @@ const Obby = (() => {
     m.userData.shut.dispose();
     m.traverse(o => { if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } if (o.isMesh) o.geometry.dispose(); });
   }
-  function nameTag(name) {
+  function nameTag(name, verified) {
     const c = document.createElement('canvas'); c.width = 512; c.height = 96;
     const x = c.getContext('2d');
     x.font = 'bold 56px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
     x.lineWidth = 10; x.strokeStyle = '#000'; x.strokeText(name, 256, 48);
     x.fillStyle = '#fff'; x.fillText(name, 256, 48);
+    if (verified) {
+      const at = Math.min(478, 256 + x.measureText(name).width / 2 + 36);
+      x.fillStyle = '#1d8cf8'; x.beginPath(); x.arc(at, 48, 26, 0, 7); x.fill();
+      x.strokeStyle = '#fff'; x.lineWidth = 7; x.beginPath(); x.moveTo(at - 12, 49); x.lineTo(at - 3, 58); x.lineTo(at + 13, 38); x.stroke();
+    }
     const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
     tag.scale.set(8, 1.5, 1); tag.position.y = 5.8; // in avatar units
     return tag;
   }
-  function addOther({ id, name, look }) {
+  function addOther({ id, name, look, verified }) {
     removeOther(id);
-    const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name)); m.visible = false; scene.add(m);
-    others.set(id, { m, name, to: null, dead: false, offset: id % 7 });
+    const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
+    others.set(id, { m, name: verified ? name + ' ✔' : name, to: null, dead: false, offset: id % 7 });
   }
   function removeOther(id) {
     const o = others.get(id);
@@ -288,14 +298,18 @@ const Obby = (() => {
   function draw() {
     const moving = !won && Math.hypot(v.x, v.z) > .1;
     model.position.copy(p);
-    if (lock && !won) model.rotation.y = yaw + Math.PI;
-    else if (moving) model.rotation.y = Math.atan2(v.x, v.z);
+    // turn smoothly toward where you're heading
+    const face = lock && !won ? yaw + Math.PI : moving ? Math.atan2(v.x, v.z) : model.rotation.y;
+    model.rotation.y += Math.atan2(Math.sin(face - model.rotation.y), Math.cos(face - model.rotation.y)) * .25;
+    dist += (wanted - dist) * .2;
     pose(model, moving, !ground && !won, 0);
     const flat = Math.cos(pitch) * dist, eye = p.y + 1.4;
     // shift lock looks over the right shoulder
     const side = lock ? 1 : 0;
-    const head = new THREE.Vector3(p.x + Math.cos(yaw) * side, eye, p.z - Math.sin(yaw) * side);
-    cam.position.set(head.x + Math.sin(yaw) * flat, eye + Math.sin(pitch) * dist, head.z + Math.cos(yaw) * flat);
+    const goalHead = new THREE.Vector3(p.x + Math.cos(yaw) * side, eye, p.z - Math.sin(yaw) * side);
+    focus = focus ? focus.lerp(goalHead, .35) : goalHead;
+    const head = focus.clone();
+    cam.position.set(head.x + Math.sin(yaw) * flat, head.y + Math.sin(pitch) * dist, head.z + Math.cos(yaw) * flat);
     // if a platform is in the way, move the camera in front of it
     const away = cam.position.clone().sub(head).normalize();
     const block = new THREE.Raycaster(head, away, 0, dist).intersectObjects(solids.map(s => s.m))[0];
@@ -365,7 +379,7 @@ const Obby = (() => {
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const pixels = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-      dist = Math.max(4, Math.min(30, dist * Math.exp(pixels * .0012)));
+      wanted = Math.max(4, Math.min(30, wanted * Math.exp(pixels * .0012)));
     }, { passive: false });
     c.onpointerup = c.onpointercancel = () => { look = null; };
 
@@ -403,7 +417,7 @@ const Obby = (() => {
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; shiftLock(false); showMenu(false); restart();
     model.rotation.y = Math.PI;
-    pitch = .4; dist = 11; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
+    pitch = .4; dist = wanted = 11; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;
   }
   function close() {

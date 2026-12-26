@@ -9,7 +9,7 @@ module.exports = (server, currentUser) => {
   const rooms = new Map(GAMES.map(g => [g, new Map()]));
   const send = (ws, data) => { if (ws.readyState === 1) ws.send(JSON.stringify(data)); };
   const tell = (room, data, except) => room.forEach(p => { if (p.ws !== except) send(p.ws, data); });
-  const info = p => ({ id: p.id, name: p.name, look: p.look });
+  const info = p => ({ id: p.id, name: p.name, look: p.look, verified: p.verified });
 
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => {});
@@ -30,7 +30,7 @@ module.exports = (server, currentUser) => {
     const room = rooms.get(game);
     kick(user.id); // one place at a time per account
     if (room.size >= MAX_PLAYERS) return ws.close(4002, 'full');
-    const me = { ws, id: user.id, name: user.username, look: { ...user.look, hat: user.hat }, state: null };
+    const me = { ws, id: user.id, name: user.username, look: { ...user.look, ...user.wear, hat: user.hat }, verified: !!user.verified, state: null };
     send(ws, { t: 'welcome', now: Date.now(), players: [...room.values()].map(info) });
     room.set(me.id, me);
     tell(room, { t: 'join', player: info(me) }, ws);

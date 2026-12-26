@@ -14,3 +14,6 @@ Server files sit at the top level. Everything the browser loads goes in `public/
 Players download `public/download/Core.exe` from a game's page. Playing only works in the app.
 The app opens https://core-ihpe.onrender.com, so site updates need no new download.
 Its source is in `app/`.
+
+## Shop items
+Items are listed in `items.js` and drawn in `public/avatar.js`. Admins make items limited on the Admin page.

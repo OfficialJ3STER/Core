@@ -83,7 +83,11 @@ dialog div{padding:16px}
 .set input{font:inherit;flex:1;min-width:150px;padding:7px;border:1px solid var(--line);border-radius:3px}
 .swatch{width:34px;height:34px;border-radius:50%}
 .swatch[aria-pressed="true"]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--fg)}
-:root[data-theme="dark"]{color-scheme:dark;--bg:#14191a;--panel:#1f2627;--fg:#e8eeee;--muted:#9aa6a6;--side:#1a2021;--line:#354041;--link:#5fd0cf}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#000;--panel:#0f1011;--fg:#e9eaea;--muted:#8b9091;--bar:#0a0a0b;--side:#070708;--line:#222527;--link:#4fd1c5}
+:root[data-theme="dark"] header{border-bottom:1px solid var(--line)}
+:root[data-theme="dark"] .n{background:#1d8cf8}
+:root[data-theme="dark"] #authForm .logo{color:var(--fg)}
+:root[data-theme="dark"] input,:root[data-theme="dark"] textarea,:root[data-theme="dark"] select{background:#18191b;color:var(--fg);border:1px solid var(--line)}
 img.pic{width:56px;height:56px;display:block;margin:0 auto}
 .row img.pic{margin:0}
 img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shadow:0 1px 3px #0002}
@@ -124,16 +128,20 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 #obbyKnob{position:absolute;inset:35px;border-radius:50%;background:#fffc}
 #obbyJump{right:calc(20px + env(safe-area-inset-right,0px));width:88px;height:88px;color:#fff;font-weight:700;font-size:16px}
 #obbyWin{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(320px,90vw);background:var(--panel);padding:20px;text-align:center;border-radius:6px;box-shadow:0 8px 40px #0006}
-#obbyHelp{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);white-space:nowrap;color:#fff;background:#0008;border-radius:4px;padding:4px 10px;pointer-events:none}
-@media(pointer:coarse){#obbyHelp{display:none}}
-#obbyLock[aria-pressed="true"]{background:#e8761c}
-#obbyAim{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;pointer-events:none}
-#obbyMenu{position:absolute;inset:0;background:#0008;display:grid;place-items:center}
-#obbyMenu>div{width:min(340px,90vw);max-height:90%;overflow:auto;background:var(--panel);padding:18px;border-radius:6px;text-align:center}
-#obbyPlayers{list-style:none;padding:0;text-align:left}
-#obbyPlayers li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
 #obbyWin h2{margin-bottom:8px}
 @media(hover:hover) and (pointer:fine){#obbyStick,#obbyJump{display:none}}
+#app{min-height:100vh;display:flex;flex-direction:column}
+.shell{flex:1;align-items:stretch}
+.col{max-width:1100px}
+.shelf{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+.shelf.box{grid-template-columns:repeat(auto-fill,minmax(150px,190px))}
+img.check{width:16px;height:16px;margin-left:5px;vertical-align:-2px;display:inline-block}
+h1 img.check{width:24px;height:24px}
+.card img.pic{width:100%;max-width:130px;height:auto;aspect-ratio:1;border-radius:6px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 8px}
+.tabs .btn{margin:0;background:var(--muted)}
+.tabs .btn[aria-pressed="true"]{background:var(--go)}
+.card .lim{color:#e0a100;font-weight:700}
 </style>
 </head>
 <body>
@@ -193,13 +201,16 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 </div>
 <div id="adminView" hidden>
 <h1>Admin</h1>
+<div class="head"><h2>Limited items</h2></div>
+<form id="limForm" class="row set"><select id="limItem" aria-label="Item"></select><input id="limStock" type="number" min="1" placeholder="Copies to sell" aria-label="Copies to sell" required><input id="limPrice" type="number" min="1" placeholder="Price" aria-label="Price in Corium" required><button class="btn">Make limited</button><button type="button" class="btn alt" id="limOff">Make normal</button></form>
+<div class="head"><h2>Players</h2></div>
 <form id="findForm" class="row set"><input id="find" placeholder="Search players" aria-label="Search players" maxlength="20"><button class="btn">Search</button></form>
 <div id="players"></div>
 </div>
 <div id="shopView" hidden>
 <h1>Shop</h1>
 <div class="row"><strong id="dailyText"></strong><button class="btn" id="daily">Claim</button></div>
-<div class="head"><h2>Hats</h2></div><div class="shelf" id="items"></div>
+<div class="tabs" id="tabs"></div><div class="shelf" id="items"></div>
 </div>
 <div id="avatarView" hidden>
 <h1>Avatar</h1>
@@ -227,7 +238,6 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 <div class="hud"><button id="obbyMenuButton">Menu</button><span id="obbyInfo"></span><button id="obbyLock" aria-pressed="false">Shift lock</button></div>
 <div id="obbyStick" aria-hidden="true"><div id="obbyKnob"></div></div>
 <button id="obbyJump">Jump</button>
-<div id="obbyHelp">Drag to look · Scroll to zoom · Shift to lock · Esc for menu</div>
 <div id="obbyAim" hidden></div>
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div><h2>Players</h2><ul id="obbyPlayers"></ul>
 <button class="btn" id="obbyResume">Resume</button><button class="btn" id="obbyReset">Reset</button><button class="btn alt" id="obbyLeave">Leave</button></div></div>
@@ -250,6 +260,8 @@ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className
 function adminIcon(){const i=el('img','badge');i.src='admin.svg';i.alt='Admin';i.title='Admin';return i}
 const STATUS={online:"Online",game:"Playing a game",offline:"Offline"};
 function dot(s){const d=el('span','dot is-'+s);d.title=STATUS[s];d.setAttribute('role','img');d.setAttribute('aria-label',STATUS[s]);return d}
+function check(){const i=el('img','check');i.src='verified.svg';i.alt='Verified';i.title='Verified';return i}
+const isVerified=n=>(data.verified||[]).includes(n);
 function avatar(name){const i=el('img','pic');i.alt="";i.src=Avatar.picture(data.looks&&data.looks[name]);return i}
 async function act(name,method){
   try{const d=await api('/api/friends/'+encodeURIComponent(name),method);$('status').textContent=d.message||"";await load();return true}
@@ -261,6 +273,7 @@ function list(title,names,buttons,empty){
   for(const n of names){
     const row=el('div','row'),who=el('strong','',n);
     if(data.friends.includes(n)){const v=el('button','link',n);v.onclick=()=>openProfile(n);who.replaceChildren(v)}
+    if(isVerified(n))who.append(check());
     const s2=data.status&&data.status[n];
     if(s2){who.prepend(dot(s2));who.append(el('small','',STATUS[s2]))}
     row.append(avatar(n),who);
@@ -274,7 +287,7 @@ function render(){
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;
-  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('button','friend');d.onclick=()=>openProfile(n);const name=el('span','',n);name.prepend(dot((data.status||{})[n]||'offline'));d.append(avatar(n),name);return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
+  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('button','friend');d.onclick=()=>openProfile(n);const name=el('span','',n);name.prepend(dot((data.status||{})[n]||'offline'));if(isVerified(n))name.append(check());d.append(avatar(n),name);return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
   $('lists').replaceChildren(
     list("Friend requests",data.incoming,[["Accept","POST",""],["Decline","DELETE","alt"]],"No new requests."),
     list("My friends",data.friends,[["Remove","DELETE","alt"]],"You have no friends yet."),
@@ -306,7 +319,7 @@ async function openProfile(name){
   try{
     const p=await api('/api/users/'+encodeURIComponent(name));
     if(asked!==name)return;
-    $('pName').textContent=p.username;if(p.status)$('pName').prepend(dot(p.status));if(p.admin)$('pName').append(adminIcon());pViewer.set(p.look);
+    $('pName').textContent=p.username;if(p.status)$('pName').prepend(dot(p.status));if(p.verified)$('pName').append(check());if(p.admin)$('pName').append(adminIcon());pViewer.set(p.look);
     $('pStats').textContent=`Friends: ${p.friends} · Joined ${new Date(p.joined).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}`;
     $('pBio').textContent=p.mine?"":p.bio||"Nothing here yet.";$('bio').value=p.bio;$('bioForm').hidden=!p.mine;
   }catch(e){$('status').textContent=e.message}
@@ -317,7 +330,7 @@ async function loadPlayers(){
     $('players').replaceChildren(...users.map(u=>{
       const row=el('div','row'),who=el('strong'),open=el('button','link',u.username);
       open.onclick=()=>openProfile(u.username);who.append(open);
-      if(u.admin)who.append(adminIcon());if(u.banned)who.append(el('span','tag red','Banned'));
+      if(u.verified)who.append(check());if(u.admin)who.append(adminIcon());if(u.banned)who.append(el('span','tag red','Banned'));
       if(u.bio)who.append(el('small','',u.bio));row.append(who);
       const give=el('button','btn','Give Corium'),amt=el('input','amt');
       amt.type='number';amt.min=1;amt.max=1000000000;amt.step=1;amt.placeholder='Amount';amt.setAttribute('aria-label','Corium to give '+u.username);
@@ -326,33 +339,54 @@ async function loadPlayers(){
         if(!await save(`/api/admin/users/${encodeURIComponent(u.username)}/corium`,'POST',{amount:n},`Sent ${n.toLocaleString()} Corium to ${u.username}.`))return;
         amt.value="";if(u.username===user)openShop(true)};
       row.append(amt,give);
+      const ver=el('button','btn alt',u.verified?'Unverify':'Verify');
+      ver.onclick=async()=>{if(await save(`/api/admin/users/${encodeURIComponent(u.username)}/verify`,'POST',{verified:!u.verified},'Saved.')){loadPlayers();if(u.username===user)openShop(true)}};
+      row.append(ver);
       if(!u.admin)for(const [label,action,show] of [["Clear about","clearbio",u.bio],[u.banned?"Unban":"Ban",u.banned?"unban":"ban",true]]){
         if(!show)continue;const b=el('button','btn alt',label);
         b.onclick=async()=>{if(await save(`/api/admin/users/${encodeURIComponent(u.username)}/${action}`,'POST',{},label+": done."))loadPlayers()};row.append(b)}
       return row}));
   }catch(e){$('status').textContent=e.message}
 }
-const NAMES={cap:"Cap",headphones:"Headphones",antenna:"Antenna",crown:"Crown"};
-let shop=null;
+const SLOTS={hat:"Hats",face:"Faces",shirt:"Shirts",back:"Back"};
+let shop=null,tab="hat";
 async function openShop(keepView){
   try{shop=await api('/api/shop');applyMe(await api('/api/me'));if(!keepView)loadShop()}catch(e){$('status').textContent=e.message}
 }
+const wearing=slot=>slot==='hat'?me.hat:(me.wear||{})[slot];
 function loadShop(){
   if(!shop)return;
   const ready=Date.now()>=me.nextDaily;
   $('daily').disabled=!ready;
   $('dailyText').textContent=ready?`Your daily ${shop.daily} Corium is ready.`:`Next daily reward: ${new Date(me.nextDaily).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})}`;
-  $('items').replaceChildren(...Object.entries(shop.items).map(([id,price])=>{
-    const card=el('div','card'),img=el('img','pic');img.alt="";img.src=Avatar.picture({...me.look,hat:id});
-    const mine=shop.owned.includes(id),on=me.hat===id;
-    const b=el('button','btn',on?"Take off":mine?"Wear":"Buy");
+  $('tabs').replaceChildren(...Object.entries(SLOTS).map(([slot,label])=>{
+    const b=el('button','btn',label);b.setAttribute('aria-pressed',slot===tab);b.onclick=()=>{tab=slot;loadShop()};return b}));
+  $('items').replaceChildren(...Object.entries(shop.items).filter(([,it])=>it.slot===tab).map(([id,it])=>{
+    const card=el('div','card'),img=el('img','pic');img.alt="";
+    img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[it.slot]:id},it.slot==='shirt'?'front':it.slot==='back'?'back':undefined);
+    const mine=shop.owned.includes(id),on=wearing(it.slot)===id,out=it.limited&&!it.left&&!mine;
+    const info=mine?(shop.serials[id]?`Owned · #${shop.serials[id]}`:"Owned"):`◆ ${it.price.toLocaleString()} Corium`;
+    const b=el('button','btn',on?"Take off":mine?"Wear":out?"Sold out":"Buy");b.disabled=out;
     b.onclick=async()=>{
       b.disabled=true;
-      const d=mine?await save('/api/hat','PUT',{item:on?null:id},on?"Hat removed.":"Hat on."):await save('/api/shop/'+id,'POST',{},`You bought the ${NAMES[id]}.`);
-      if(d){if(!mine)shop.owned.push(id);applyMe(d)}else b.disabled=false;
+      const d=mine?await save('/api/wear','PUT',{slot:it.slot,item:on?null:id},on?"Taken off.":"Wearing it."):await save('/api/shop/'+id,'POST',{price:it.price},`You bought the ${it.name}.`);
+      if(d)applyMe(d);
+      openShop();
     };
-    card.append(img,el('b','',NAMES[id]),el('span','',mine?"Owned":`◆ ${price} Corium`),b);return card}));
+    card.append(img,el('b','',it.name),el('span','',info));
+    if(it.limited)card.append(el('span','lim',`LIMITED · ${it.left} of ${it.stock} left`));
+    card.append(b);return card}));
 }
+async function loadItems(){
+  try{
+    const {items}=await api('/api/shop'),pick=$('limItem'),old=pick.value;
+    pick.replaceChildren(...Object.entries(items).map(([id,it])=>{const o=el('option','',it.name+(it.limited?` (limited, ${it.left} left)`:""));o.value=id;return o}));
+    if(old)pick.value=old;
+  }catch(e){$('status').textContent=e.message}
+}
+$('limForm').onsubmit=async e=>{e.preventDefault();
+  if(await save('/api/admin/limited/'+$('limItem').value,'PUT',{stock:Number($('limStock').value),price:Number($('limPrice').value)},"Item is now limited."))loadItems()};
+$('limOff').onclick=async()=>{if(await save('/api/admin/limited/'+$('limItem').value,'DELETE',undefined,"Item is back to normal."))loadItems()};
 $('daily').onclick=async()=>{const d=await save('/api/daily','POST',{},"Corium claimed.");if(d)applyMe(d)};
 $('findForm').onsubmit=e=>{e.preventDefault();loadPlayers()};
 $('bioForm').onsubmit=e=>{e.preventDefault();save('/api/bio','PUT',{bio:$('bio').value},"Profile saved.")};
@@ -367,8 +401,9 @@ function applyMe(d){
   me=d;user=d.username;
   document.querySelectorAll('.adm').forEach(e=>e.hidden=!d.admin);
   document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
+  document.querySelectorAll('.uname').forEach(e=>{if(d.verified)e.append(check())});
   document.querySelectorAll('.uname').forEach(e=>{if(d.admin)e.append(adminIcon())});
-  $('me').src=Avatar.picture(d.look);draft=Avatar.full({...d.look,hat:d.hat});showLook();$('me').src=Avatar.picture(draft);
+  $('me').src=Avatar.picture(d.look);draft=Avatar.full({...d.look,...d.wear,hat:d.hat});showLook();$('me').src=Avatar.picture(draft);
   $('corium').textContent=d.corium.toLocaleString();if(view==="shop")loadShop();$('newName').value=user;$('allow').checked=d.allowRequests;
 }
 async function save(url,method,body,done){
@@ -388,7 +423,7 @@ function theme(on){on?document.documentElement.dataset.theme="dark":delete docum
 let dark=false;try{dark=localStorage.getItem('core-dark')==="1"}catch(e){}
 theme(dark);
 $('dark').onchange=()=>{theme($('dark').checked);try{localStorage.setItem('core-dark',$('dark').checked?"1":"0")}catch(e){}};
-document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;if(location.hash)history.replaceState(null,'',location.pathname);if(view==="admin")loadPlayers();if(view==="shop")openShop();$('status').textContent="";render();refresh();scrollTo(0,0)});
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{if(b.dataset.v==="profile")return openProfile(user);view=b.dataset.v;if(location.hash)history.replaceState(null,'',location.pathname);if(view==="admin"){loadPlayers();loadItems()}if(view==="shop")openShop();$('status').textContent="";render();refresh();scrollTo(0,0)});
 $('addForm').onsubmit=async e=>{e.preventDefault();const n=$('addName').value.trim();if(n&&await act(n,'POST'))$('addName').value=""};
 $('auth').onclick=async()=>{try{await api('/api/logout','POST');signedIn({username:null})}catch(e){$('status').textContent=e.message}};
 $('authForm').onsubmit=async e=>{

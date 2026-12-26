@@ -3,20 +3,34 @@ const Avatar = (() => {
   const DEFAULT = { head: '#f2c14e', torso: '#0b8f8f', arms: '#f2c14e', legs: '#34435e' };
   const full = look => Object.assign({}, DEFAULT, look || {});
 
-  function faceTexture(shut) {
+  function faceTexture(shut, style) {
     const c = document.createElement('canvas'); c.width = c.height = 256;
     const x = c.getContext('2d');
     x.fillStyle = x.strokeStyle = '#1d2222'; x.lineCap = x.lineJoin = 'round'; x.lineWidth = 12;
-    // tall solid eyes
-    [80, 176].forEach(a => {
+    const eye = (at, closed) => {
       x.beginPath();
-      if (shut) { x.moveTo(a - 16, 122); x.lineTo(a + 16, 122); x.stroke(); return; }
-      x.ellipse(a, 122, 16, 40, 0, 0, 7); x.fill();
-    });
-    // wide, flat-bottomed smile
-    x.beginPath(); x.moveTo(23, 164);
-    x.quadraticCurveTo(38, 208, 90, 208); x.lineTo(166, 208);
-    x.quadraticCurveTo(218, 208, 233, 164); x.stroke();
+      if (closed) { x.moveTo(at - 16, 122); x.lineTo(at + 16, 122); x.stroke(); return; }
+      x.ellipse(at, 122, 16, 40, 0, 0, 7); x.fill();
+    };
+    const line = pts => { x.beginPath(); pts.forEach(([a, b], n) => n ? x.lineTo(a, b) : x.moveTo(a, b)); x.stroke(); };
+    if (style === 'shades') {
+      x.fillRect(38, 92, 80, 54); x.fillRect(138, 92, 80, 54); line([[10, 100], [246, 100]]);
+      x.save(); x.strokeStyle = '#fff'; x.lineWidth = 8; line([[52, 132], [72, 108]]); line([[152, 132], [172, 108]]); x.restore();
+    } else { eye(80, shut); eye(176, shut || style === 'wink'); }
+    if (style === 'surprised') { x.beginPath(); x.ellipse(128, 200, 22, 30, 0, 0, 7); x.fill(); }
+    else if (style === 'cat') {
+      line([[92, 190], [110, 208], [128, 190], [146, 208], [164, 190]]);
+      x.lineWidth = 7; [[20, 160, 62, 172], [18, 196, 62, 190], [236, 160, 194, 172], [238, 196, 194, 190]].forEach(([a, b, c, d]) => line([[a, b], [c, d]]));
+    } else {
+      // wide, flat-bottomed smile
+      x.beginPath(); x.moveTo(23, 164);
+      x.quadraticCurveTo(38, 208, 90, 208); x.lineTo(166, 208);
+      x.quadraticCurveTo(218, 208, 233, 164); x.stroke();
+    }
+    if (style === 'mustache') {
+      x.lineWidth = 22; x.strokeStyle = '#4a2c17';
+      x.beginPath(); x.moveTo(62, 186); x.quadraticCurveTo(92, 150, 128, 176); x.quadraticCurveTo(164, 150, 194, 186); x.stroke();
+    }
     return new THREE.CanvasTexture(c);
   }
 
@@ -49,7 +63,25 @@ const Avatar = (() => {
   // Hats sit on top of the head (its top is at y = 4.12)
   function hat(name, add) {
     const cyl = (a, b, h, n = 24) => new THREE.CylinderGeometry(a, b, h, n);
-    if (name === 'cap') {
+    if (name === 'beanie') {
+      add(cyl(.33, .48, .38), '#2f7d4f', 0, 4.12, 0);
+      add(new THREE.SphereGeometry(.14, 12, 8), '#f4f5f5', 0, 4.42, 0);
+    } else if (name === 'partyhat') {
+      add(new THREE.ConeGeometry(.34, .75, 20), '#ff5fa2', 0, 4.46, 0);
+      add(new THREE.SphereGeometry(.11, 12, 8), '#ffd84d', 0, 4.86, 0);
+    } else if (name === 'tophat') {
+      add(cyl(.68, .68, .07), '#1b1d22', 0, 4.08, 0);
+      add(cyl(.4, .4, .62), '#1b1d22', 0, 4.4, 0);
+      add(cyl(.41, .41, .12), '#c0392b', 0, 4.18, 0);
+    } else if (name === 'horns') {
+      [-1, 1].forEach(s => { add(new THREE.ConeGeometry(.13, .5, 10), '#c0392b', s * .34, 4.26, 0).rotation.z = -s * .45; });
+    } else if (name === 'wizard') {
+      add(cyl(.74, .74, .06), '#3b3fa8', 0, 4.08, 0);
+      add(new THREE.ConeGeometry(.46, 1, 20), '#3b3fa8', 0, 4.6, 0);
+      add(new THREE.OctahedronGeometry(.12), '#ffd84d', 0, 4.5, .34);
+    } else if (name === 'halo') {
+      add(new THREE.TorusGeometry(.44, .06, 8, 32), '#ffe566', 0, 4.48, 0).rotation.x = Math.PI / 2;
+    } else if (name === 'cap') {
       add(cyl(.38, .48, .3), '#d94b3d', 0, 4.1, 0);
       add(new THREE.BoxGeometry(.64, .07, .4), '#d94b3d', 0, 3.98, .58);
     } else if (name === 'headphones') {
@@ -70,8 +102,46 @@ const Avatar = (() => {
     }
   }
 
+  // Shirts set the body colours and add details on the front
+  function shirt(name, c, add) {
+    const box = (w, h, d, col, x, y, z) => add(new THREE.BoxGeometry(w, h, d), col, x, y, z);
+    if (name === 'stripes') {
+      c.torso = c.arms = '#f4f5f5';
+      [1.95, 2.45, 2.95].forEach(y => box(1.6, .2, .81, '#d94b3d', 0, y, 0));
+    } else if (name === 'coretee') {
+      c.torso = '#0b6e6e';
+      box(.62, .62, .04, '#fff', 0, 2.55, .41).rotation.z = Math.PI / 4;
+      box(.27, .27, .04, '#ffb020', 0, 2.55, .44).rotation.z = Math.PI / 4;
+    } else if (name === 'hoodie') {
+      c.torso = c.arms = '#4a4f63';
+      box(.9, .42, .05, '#3a3e50', 0, 1.95, .41);
+      [-.16, .16].forEach(x => box(.06, .55, .05, '#f4f5f5', x, 2.85, .42));
+      box(1.1, .45, .25, '#3a3e50', 0, 3, -.48);
+    } else if (name === 'suit') {
+      c.torso = c.arms = '#22252c';
+      box(.5, 1.1, .04, '#f4f5f5', 0, 2.65, .41);
+      box(.18, .85, .05, '#c0392b', 0, 2.65, .43);
+    }
+  }
+
+  function backItem(name, add) {
+    const box = (w, h, d, col, x, y, z) => add(new THREE.BoxGeometry(w, h, d), col, x, y, z);
+    if (name === 'backpack') {
+      box(1.05, 1.1, .45, '#d9822b', 0, 2.45, -.62); box(.75, .45, .12, '#a85f18', 0, 2.2, -.9);
+    } else if (name === 'cape') {
+      box(1.5, 2.3, .08, '#c0263b', 0, 1.98, -.55).rotation.x = .12;
+    } else if (name === 'sword') {
+      const tilt = m => { m.rotation.z = -.7; };
+      tilt(box(.2, 1.9, .1, '#cfd8dc', 0, 2.3, -.52)); tilt(box(.62, .14, .16, '#ffb020', .65, 3.07, -.52)); tilt(box(.15, .45, .14, '#5b3a22', .84, 3.29, -.52));
+    } else if (name === 'wings') {
+      [-1, 1].forEach(s => [[.75, 3, 1.3, .42], [.95, 2.6, 1.6, .36], [.8, 2.2, 1.2, .32]].forEach(([x, y, w, h]) => {
+        const m = box(w, h, .08, '#f4f7ff', s * (x + .25), y, -.55); m.rotation.z = s * .3; m.rotation.y = s * .25;
+      }));
+    }
+  }
+
   function build(look) {
-    const c = full(look), g = new THREE.Group();
+    const c = full(look), g = new THREE.Group(), extras = [];
     const mat = col => new THREE.MeshStandardMaterial({ color: col, roughness: .65, flatShading: true });
     const add = (geo, col, x, y, z) => {
       const m = new THREE.Mesh(geo, mat(col));
@@ -83,8 +153,8 @@ const Avatar = (() => {
     // face: a 2D drawing wrapped around the front of the head
     const curve = .64 / .45;
     const face = new THREE.Mesh(new THREE.CylinderGeometry(.458, .458, .64, 48, 1, true, -curve / 2, curve),
-      new THREE.MeshBasicMaterial({ map: faceTexture(), transparent: true }));
-    const open = face.material.map, shut = faceTexture(true);
+      new THREE.MeshBasicMaterial({ map: faceTexture(false, c.face), transparent: true }));
+    const open = face.material.map, shut = faceTexture(true, c.face);
     g.userData.blink = on => { face.material.map = on ? shut : open; };
     g.userData.shut = shut;
     face.position.set(0, 3.65, 0); g.add(face);
@@ -93,13 +163,17 @@ const Avatar = (() => {
     hat(c.hat, add);
     head.push(...g.children.slice(before));
     // body: square torso, with arms and legs half its width
+    const start = g.children.length;
+    shirt(c.shirt, c, add);
+    backItem(c.back, add);
+    extras.push(...g.children.slice(start));
     const torso = add(block(1.58, 1.59, .79, .02), c.torso, 0, 2.405, 0);
     [-1, 1].forEach((s, side) => {
       arms[side] = [add(block(.77, 1.59, .79, .02), c.arms, s * 1.225, 2.405, 0)];
       // legs run slightly up into the torso so breathing never opens a gap
       legs[side] = add(block(.775, 1.635, .79, .02), c.legs, s * .395, .8175, 0);
     });
-    const chest = [torso];
+    const chest = [torso, ...extras];
     const moving = [...head, ...chest, ...arms.flat(), ...legs];
     moving.forEach(m => { m.userData.rest = { p: m.position.clone(), z: m.rotation.z }; });
     // Idle pose at t seconds: breathe, sway the arms, blink. Legs stay planted.
@@ -152,13 +226,14 @@ const Avatar = (() => {
 
   // Small still headshot, used in friend lists. One shared renderer.
   let shot; const cache = new Map();
-  function picture(look) {
-    const key = JSON.stringify(full(look));
+  function picture(look, whole) {
+    const key = JSON.stringify([full(look), whole]);
     if (!cache.has(key)) {
       try {
         if (!shot) { shot = new THREE.WebGLRenderer({ antialias: true, alpha: true }); shot.setSize(192, 192); }
         const { s, model } = scene(look); model.rotation.y = .35;
         const close = camera(1); close.position.set(0, 3.75, 4.3); close.lookAt(0, 3.65, 0);
+        if (whole) { if (whole === 'back') model.rotation.y = Math.PI - .5; close.position.set(0, 3, 11.5); close.lookAt(0, 2.45, 0); }
         shot.render(s, close); cache.set(key, shot.domElement.toDataURL()); dispose(model);
       } catch (e) { return ''; }
     }
