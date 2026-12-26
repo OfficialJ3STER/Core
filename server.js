@@ -227,7 +227,17 @@ app.use((err, req, res, next) => {
   res.status(err.status || 500).json({ error: 'Something went wrong. Try again.' });
 });
 
+// If ADMIN_USERNAMES is set (comma separated), those existing accounts are the admins.
+// It is applied when the server starts, so a new account can't claim a listed name later.
+async function syncAdmins() {
+  if (process.env.ADMIN_USERNAMES === undefined) return;
+  const names = process.env.ADMIN_USERNAMES.split(',').map(n => n.trim().toLowerCase()).filter(Boolean);
+  const r = await pool.query('UPDATE users SET is_admin = (lower(username) = ANY($1)) RETURNING username, is_admin', [names]);
+  console.log('Admins: ' + (r.rows.filter(u => u.is_admin).map(u => u.username).join(', ') || 'none'));
+}
+
 const port = process.env.PORT || 3000;
 pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'))
+  .then(syncAdmins)
   .then(() => app.listen(port, () => console.log('Core running on port ' + port)))
   .catch(e => { console.error(e.message); process.exit(1); });
