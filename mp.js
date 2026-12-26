@@ -69,5 +69,7 @@ module.exports = (server, currentUser) => {
     ws.alive = false; ws.ping();
   }), 30000).unref();
 
-  return { kick, online: () => Object.fromEntries([...rooms].map(([g, r]) => [g, r.size])) };
+  const playing = userId => [...rooms.values()].some(room => room.has(userId));
+
+  return { kick, playing, online: () => Object.fromEntries([...rooms].map(([g, r]) => [g, r.size])) };
 };

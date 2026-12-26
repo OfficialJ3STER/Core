@@ -47,8 +47,10 @@ h2{font-size:16px;margin:0}
 .shelf.friends{display:flex;overflow-x:auto;gap:12px}
 .friend{flex:none;width:68px;text-align:center}
 .friend canvas{width:62px;height:62px;border-radius:50%;background:#eef1f1;display:block;margin:0 auto 4px}
-.friend span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.on::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#2bb24c;margin-right:4px}
+.friend>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:#9aa0a0}
+.dot.is-online{background:#2489e8}
+.dot.is-game{background:#2bb24c}
 .card{text-align:left;min-width:0}
 .card canvas{width:100%;aspect-ratio:1;display:block}
 .card b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
@@ -122,6 +124,8 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 #obbyKnob{position:absolute;inset:35px;border-radius:50%;background:#fffc}
 #obbyJump{right:calc(20px + env(safe-area-inset-right,0px));width:88px;height:88px;color:#fff;font-weight:700;font-size:16px}
 #obbyWin{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(320px,90vw);background:var(--panel);padding:20px;text-align:center;border-radius:6px;box-shadow:0 8px 40px #0006}
+#obbyHelp{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);white-space:nowrap;color:#fff;background:#0008;border-radius:4px;padding:4px 10px;pointer-events:none}
+@media(pointer:coarse){#obbyHelp{display:none}}
 #obbyWin h2{margin-bottom:8px}
 @media(hover:hover) and (pointer:fine){#obbyStick,#obbyJump{display:none}}
 </style>
@@ -217,6 +221,7 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 <div class="hud"><span id="obbyInfo"></span><button id="obbyExit">Exit</button></div>
 <div id="obbyStick" aria-hidden="true"><div id="obbyKnob"></div></div>
 <button id="obbyJump">Jump</button>
+<div id="obbyHelp">Drag to look around · Scroll to zoom</div>
 <div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
 </div>
 <script src="vendor/three.min.js"></script>
@@ -234,6 +239,8 @@ async function api(url,method,body){
 }
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
 function adminIcon(){const i=el('img','badge');i.src='admin.svg';i.alt='Admin';i.title='Admin';return i}
+const STATUS={online:"Online",game:"Playing a game",offline:"Offline"};
+function dot(s){const d=el('span','dot is-'+s);d.title=STATUS[s];d.setAttribute('role','img');d.setAttribute('aria-label',STATUS[s]);return d}
 function avatar(name){const i=el('img','pic');i.alt="";i.src=Avatar.picture(data.looks&&data.looks[name]);return i}
 async function act(name,method){
   try{const d=await api('/api/friends/'+encodeURIComponent(name),method);$('status').textContent=d.message||"";await load();return true}
@@ -245,6 +252,8 @@ function list(title,names,buttons,empty){
   for(const n of names){
     const row=el('div','row'),who=el('strong','',n);
     if(data.friends.includes(n)){const v=el('button','link',n);v.onclick=()=>openProfile(n);who.replaceChildren(v)}
+    const s2=data.status&&data.status[n];
+    if(s2){who.prepend(dot(s2));who.append(el('small','',STATUS[s2]))}
     row.append(avatar(n),who);
     for(const [label,method,cls] of buttons){const b=el('button','btn '+cls,label);b.onclick=()=>act(n,method);row.append(b)}
     s.append(row);
@@ -256,7 +265,7 @@ function render(){
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;
-  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('button','friend');d.onclick=()=>openProfile(n);d.append(avatar(n),el('span','',n));return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
+  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('button','friend');d.onclick=()=>openProfile(n);const name=el('span','',n);name.prepend(dot((data.status||{})[n]||'offline'));d.append(avatar(n),name);return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
   $('lists').replaceChildren(
     list("Friend requests",data.incoming,[["Accept","POST",""],["Decline","DELETE","alt"]],"No new requests."),
     list("My friends",data.friends,[["Remove","DELETE","alt"]],"You have no friends yet."),
@@ -288,7 +297,7 @@ async function openProfile(name){
   try{
     const p=await api('/api/users/'+encodeURIComponent(name));
     if(asked!==name)return;
-    $('pName').textContent=p.username;if(p.admin)$('pName').append(adminIcon());pViewer.set(p.look);
+    $('pName').textContent=p.username;if(p.status)$('pName').prepend(dot(p.status));if(p.admin)$('pName').append(adminIcon());pViewer.set(p.look);
     $('pStats').textContent=`Friends: ${p.friends} · Joined ${new Date(p.joined).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}`;
     $('pBio').textContent=p.mine?"":p.bio||"Nothing here yet.";$('bio').value=p.bio;$('bioForm').hidden=!p.mine;
   }catch(e){$('status').textContent=e.message}
@@ -400,7 +409,8 @@ $('playObby').onclick=()=>{
   if(!ok){$('app').hidden=false;$('status').textContent="This device can't run 3D games."}
 };
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-setInterval(()=>{if(!document.hidden)refresh()},10000);
+// keeps running in the background so you still show as online
+setInterval(refresh,10000);
 api('/api/me').then(signedIn).catch(e=>{$('gate').hidden=false;$('authMsg').textContent=e.message});
 </script>
 </body>

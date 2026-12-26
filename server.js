@@ -34,12 +34,19 @@ async function startSession(req, res, user) {
   res.setHeader('Set-Cookie', cookie(req, t, 30 * 86400));
   res.json(profile(user));
 }
+// Who is on the site right now. Kept in memory: everyone checks in again after a restart.
+const seen = new Map();
+// Browsers slow down timers in background tabs to about once a minute, so allow a bit more
+const status = id => mp.playing(id) ? 'game' : Date.now() - (seen.get(id) || 0) < 90000 ? 'online' : 'offline';
+
 async function currentUser(req) {
   const t = token(req);
   if (!t) return null;
   const r = await pool.query(
     'SELECT u.id,u.username,u.look,u.allow_requests,u.password_hash,u.is_admin,u.corium,u.hat,u.last_daily FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND NOT u.banned', [sha(t)]);
-  return r.rows[0] || null;
+  const user = r.rows[0] || null;
+  if (user) seen.set(user.id, Date.now());
+  return user;
 }
 
 // Simple limit on sign up and log in attempts per address
@@ -81,7 +88,7 @@ app.post('/api/login', limit, wrap(async (req, res) => {
 app.post('/api/logout', wrap(async (req, res) => {
   const t = token(req);
   const u = await currentUser(req);
-  if (u) mp.kick(u.id);
+  if (u) { mp.kick(u.id); seen.delete(u.id); }
   if (t) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [sha(t)]);
   res.setHeader('Set-Cookie', cookie(req, '', 0));
   res.json({});
@@ -107,14 +114,16 @@ const PAIR = '((requester_id=$1 AND addressee_id=$2) OR (requester_id=$2 AND add
 
 app.get('/api/friends', signedIn(async (req, res, me) => {
   const { rows } = await pool.query(
-    `SELECT u.username, COALESCE(u.look,'{}'::jsonb) || jsonb_build_object('hat',u.hat) AS look, f.accepted, f.requester_id=$1 AS sent FROM friendships f
+    `SELECT u.id, u.username, COALESCE(u.look,'{}'::jsonb) || jsonb_build_object('hat',u.hat) AS look, f.accepted, f.requester_id=$1 AS sent FROM friendships f
      JOIN users u ON u.id = CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END
      WHERE $1 IN (f.requester_id, f.addressee_id) ORDER BY lower(u.username)`, [me.id]);
   res.json({
     friends: rows.filter(r => r.accepted).map(r => r.username),
     incoming: rows.filter(r => !r.accepted && !r.sent).map(r => r.username),
     outgoing: rows.filter(r => !r.accepted && r.sent).map(r => r.username),
-    looks: Object.fromEntries(rows.map(r => [r.username, r.look]))
+    looks: Object.fromEntries(rows.map(r => [r.username, r.look])),
+    // only accepted friends can see whether you're online
+    status: Object.fromEntries(rows.filter(r => r.accepted).map(r => [r.username, status(r.id)]))
   });
 }));
 
@@ -193,7 +202,8 @@ app.get('/api/users/:name', signedIn(async (req, res, me) => {
     (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount);
   if (!allowed) return res.status(404).json({ error: 'You can only view your own and your friends\' profiles.' });
   const n = await pool.query('SELECT count(*)::int AS n FROM friendships WHERE accepted AND $1 IN (requester_id,addressee_id)', [u.id]);
-  res.json({ username: u.username, look: { ...u.look, hat: u.hat }, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id, admin: u.is_admin });
+  res.json({ username: u.username, look: { ...u.look, hat: u.hat }, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id, admin: u.is_admin,
+    status: u.id === me.id || (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount ? status(u.id) : null });
 }));
 
 app.put('/api/bio', signedIn(async (req, res, me) => {
@@ -283,6 +293,7 @@ app.post('/api/admin/users/:name/:action', adminOnly(async (req, res) => {
   if (action === 'ban') {
     await pool.query('DELETE FROM sessions WHERE user_id=$1', [r.rows[0].id]);
     mp.kick(r.rows[0].id);
+    seen.delete(r.rows[0].id);
   }
   res.json({});
 }));

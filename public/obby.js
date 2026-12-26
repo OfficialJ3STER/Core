@@ -4,6 +4,7 @@ const Obby = (() => {
   const HALF = .45, TALL = 1.7, SPEED = 7, JUMP = 11, GRAVITY = 30, STEP = 1 / 120;
   let renderer, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
+  let pitch = .4, dist = 11; // camera angle up/down and zoom
   let yaw = 0, keys = {}, stick = { x: 0, y: 0 }, bestKey, onExit;
   let socket = null, others = new Map(), skew = null, sent = 0, retry, online = '';
 
@@ -207,8 +208,16 @@ const Obby = (() => {
     model.position.copy(p);
     if (moving) model.rotation.y = Math.atan2(v.x, v.z);
     model.userData.walk(clock * 11, moving ? 1 : 0, !ground && !won);
-    cam.position.set(p.x + Math.sin(yaw) * 10, p.y + 5.5, p.z + Math.cos(yaw) * 10);
-    cam.lookAt(p.x, p.y + 1.2, p.z);
+    const flat = Math.cos(pitch) * dist, eye = p.y + 1.4;
+    const head = new THREE.Vector3(p.x, eye, p.z);
+    cam.position.set(p.x + Math.sin(yaw) * flat, eye + Math.sin(pitch) * dist, p.z + Math.cos(yaw) * flat);
+    // if a platform is in the way, move the camera in front of it
+    const away = cam.position.clone().sub(head).normalize();
+    const block = new THREE.Raycaster(head, away, 0, dist).intersectObjects(solids.map(s => s.m))[0];
+    if (block) cam.position.copy(head).addScaledVector(away, Math.max(.3, block.distance - .3));
+    cam.lookAt(head);
+    // don't let a very close camera fill the screen with your own head
+    model.visible = cam.position.distanceTo(head) > 1.8;
     renderer.render(scene, cam);
   }
   function tick(ms) {
@@ -245,8 +254,19 @@ const Obby = (() => {
     // drag anywhere on the world to turn the camera
     let look = null;
     const c = $('obbyCanvas');
-    c.onpointerdown = e => { look = { id: e.pointerId, x: e.clientX }; c.setPointerCapture(e.pointerId); };
-    c.onpointermove = e => { if (look && look.id === e.pointerId) { yaw -= (e.clientX - look.x) * .008; look.x = e.clientX; } };
+    c.onpointerdown = e => { look = { id: e.pointerId, x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); };
+    c.onpointermove = e => {
+      if (!look || look.id !== e.pointerId) return;
+      yaw -= (e.clientX - look.x) * .008;
+      pitch = Math.max(-.6, Math.min(1.45, pitch + (e.clientY - look.y) * .008));
+      look.x = e.clientX; look.y = e.clientY;
+    };
+    c.oncontextmenu = e => e.preventDefault(); // so right-drag works too
+    c.addEventListener('wheel', e => {
+      e.preventDefault();
+      const pixels = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      dist = Math.max(4, Math.min(30, dist * Math.exp(pixels * .0012)));
+    }, { passive: false });
     c.onpointerup = c.onpointercancel = () => { look = null; };
 
     const pad = $('obbyStick'); let finger = null;
@@ -284,7 +304,7 @@ const Obby = (() => {
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; release(); restart();
     model.rotation.y = Math.PI;
-    last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
+    pitch = .4; dist = 11; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;
   }
   function close() {
