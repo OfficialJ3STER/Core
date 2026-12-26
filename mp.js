@@ -1,7 +1,7 @@
 // Multiplayer: shows everyone in a game to each other. Players do not collide.
 const { WebSocketServer } = require('ws');
 
-const GAMES = ['sky-obby'];
+const GAMES = ['sky-obby', 'sword-arena'];
 const MAX_PLAYERS = 20;
 
 module.exports = (server, currentUser) => {
@@ -30,8 +30,8 @@ module.exports = (server, currentUser) => {
     const room = rooms.get(game);
     kick(user.id); // one place at a time per account
     if (room.size >= MAX_PLAYERS) return ws.close(4002, 'full');
-    const me = { ws, id: user.id, name: user.username, look: { ...user.look, ...user.wear, hat: user.hat }, verified: !!user.verified, state: null };
-    send(ws, { t: 'welcome', now: Date.now(), players: [...room.values()].map(info) });
+    const me = { ws, id: user.id, name: user.username, hp: 100, kills: 0, safeUntil: Date.now() + 2000, swungAt: 0, look: { ...user.look, ...user.wear, hat: user.hat }, verified: !!user.verified, state: null };
+    send(ws, { t: 'welcome', you: me.id, now: Date.now(), players: [...room.values()].map(info) });
     room.set(me.id, me);
     tell(room, { t: 'join', player: info(me) }, ws);
     ws.alive = true;
@@ -41,13 +41,47 @@ module.exports = (server, currentUser) => {
       // [x, y, z, facing, moving, in the air, stage]
       let s;
       try { s = JSON.parse(raw); } catch (e) { return; }
-      if (Array.isArray(s) && s.length === 7 && s.every(n => Number.isFinite(n) && Math.abs(n) < 1000)) me.state = s;
+      if (s === 'swing') { if (game === 'sword-arena') swing(room, me); return; }
+      if (Array.isArray(s) && s.length === 7 && s.every(n => Number.isFinite(n) && Math.abs(n) < 1000)) {
+        // falling off or resetting in the arena
+        if (game === 'sword-arena' && s[5] === 2 && me.state && me.state[5] !== 2 && me.hp > 0) knockOut(room, me, null);
+        me.state = s;
+      }
     });
     ws.on('close', () => {
       if (room.get(me.id) !== me) return;
       room.delete(me.id);
       tell(room, { t: 'leave', id: me.id });
     });
+  }
+
+  // The server decides who gets hit, so health can't be edited in the browser
+  function swing(room, me) {
+    const now = Date.now();
+    if (me.hp <= 0 || !me.state || now - me.swungAt < 450) return;
+    me.swungAt = now; me.safeUntil = 0;
+    tell(room, { t: 'swing', id: me.id }, me.ws);
+    const [x, y, z, facing] = me.state;
+    room.forEach(other => {
+      if (other === me || other.hp <= 0 || !other.state || now < other.safeUntil) return;
+      const dx = other.state[0] - x, dz = other.state[2] - z, far = Math.hypot(dx, dz);
+      if (far > 3.4 || Math.abs(other.state[1] - y) > 2) return;
+      if (far > 1.2 && (dx * Math.sin(facing) + dz * Math.cos(facing)) / far < .3) return; // behind you
+      if (other.hp <= 25) return knockOut(room, other, me);
+      other.hp -= 25;
+      tell(room, { t: 'hp', id: other.id, hp: other.hp });
+    });
+  }
+  function knockOut(room, who, by) {
+    who.hp = 0;
+    if (by) by.kills++;
+    tell(room, { t: 'hp', id: who.id, hp: 0 });
+    tell(room, { t: 'ko', id: who.id, by: by && by.id, kills: by && by.kills });
+    setTimeout(() => {
+      if (room.get(who.id) !== who) return;
+      who.hp = 100; who.safeUntil = Date.now() + 2000;
+      tell(room, { t: 'hp', id: who.id, hp: 100 });
+    }, 3000);
   }
 
   function kick(userId) {

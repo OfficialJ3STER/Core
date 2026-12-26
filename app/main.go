@@ -62,9 +62,11 @@ func main() {
 	register()
 	url := site + "?app=1"
 	// only known links are accepted; nothing from the link is passed on
-	if len(os.Args) > 1 && strings.HasPrefix(os.Args[1], "core://play/sky-obby") {
-		url += "&play=1#/games/sky-obby"
-		closeOld()
+	for _, game := range []string{"sky-obby", "sword-arena"} {
+		if len(os.Args) > 1 && strings.TrimSuffix(os.Args[1], "/") == "core://play/"+game {
+			url += "&play=1#/games/" + game
+			closeOld()
+		}
 	}
 
 	w := webview2.NewWithOptions(webview2.WebViewOptions{

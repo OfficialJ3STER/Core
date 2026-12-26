@@ -102,26 +102,52 @@ const Avatar = (() => {
     }
   }
 
-  // Shirts set the body colours and add details on the front
-  function shirt(name, c, add) {
-    const box = (w, h, d, col, x, y, z) => add(new THREE.BoxGeometry(w, h, d), col, x, y, z);
-    if (name === 'stripes') {
-      c.torso = c.arms = '#f4f5f5';
-      [1.95, 2.45, 2.95].forEach(y => box(1.6, .2, .81, '#d94b3d', 0, y, 0));
-    } else if (name === 'coretee') {
-      c.torso = '#0b6e6e';
-      box(.62, .62, .04, '#fff', 0, 2.55, .41).rotation.z = Math.PI / 4;
-      box(.27, .27, .04, '#ffb020', 0, 2.55, .44).rotation.z = Math.PI / 4;
-    } else if (name === 'hoodie') {
-      c.torso = c.arms = '#4a4f63';
-      box(.9, .42, .05, '#3a3e50', 0, 1.95, .41);
-      [-.16, .16].forEach(x => box(.06, .55, .05, '#f4f5f5', x, 2.85, .42));
-      box(1.1, .45, .25, '#3a3e50', 0, 3, -.48);
-    } else if (name === 'suit') {
-      c.torso = c.arms = '#22252c';
-      box(.5, 1.1, .04, '#f4f5f5', 0, 2.65, .41);
-      box(.18, .85, .05, '#c0392b', 0, 2.65, .43);
-    }
+  // Clothes are flat 2D prints. Each draws on a 256x256 square; "part" is torso, arm or leg.
+  const fill = (x, col, a, b, w, h) => { x.fillStyle = col; x.fillRect(a, b, w, h); };
+  const shape = (x, col, pts) => { x.fillStyle = col; x.beginPath(); pts.forEach(([a, b], n) => n ? x.lineTo(a, b) : x.moveTo(a, b)); x.fill(); };
+  const SHIRTS = {
+    stripes: { color: '#f4f5f5', draw: x => [40, 120, 200].forEach(y => fill(x, '#d94b3d', 0, y, 256, 32)) },
+    coretee: { color: '#0b6e6e', draw: (x, part, back) => {
+      if (part !== 'torso' || back) return;
+      shape(x, '#fff', [[128, 50], [186, 84], [186, 150], [128, 184], [70, 150], [70, 84]]);
+      shape(x, '#ffb020', [[128, 86], [156, 102], [156, 134], [128, 150], [100, 134], [100, 102]]);
+    } },
+    hoodie: { color: '#4a4f63', draw: (x, part, back) => {
+      if (part === 'arm') return fill(x, '#353949', 0, 226, 256, 30);
+      fill(x, '#353949', 0, 236, 256, 20);
+      if (back) return shape(x, '#353949', [[60, 0], [196, 0], [168, 80], [88, 80]]);
+      shape(x, '#353949', [[64, 160], [192, 160], [214, 228], [42, 228]]);
+      shape(x, '#353949', [[70, 0], [186, 0], [128, 50]]);
+      [106, 144].forEach(a => fill(x, '#f4f5f5', a, 30, 7, 80));
+    } },
+    suit: { color: '#22252c', draw: (x, part, back) => {
+      if (part === 'arm') return fill(x, '#f4f5f5', 0, 236, 256, 20);
+      if (back) return;
+      shape(x, '#f4f5f5', [[82, 0], [174, 0], [128, 168]]);
+      shape(x, '#c0392b', [[116, 14], [140, 14], [146, 120], [128, 146], [110, 120]]);
+      [190, 222].forEach(y => fill(x, '#777d88', 122, y, 12, 12));
+    } }
+  };
+  const PANTS = {
+    jeans: { color: '#3b6aa0', draw: x => {
+      fill(x, '#27496f', 0, 0, 256, 22); fill(x, '#27496f', 0, 228, 256, 28);
+      x.strokeStyle = '#c99a4a'; x.lineWidth = 6; x.strokeRect(46, 40, 164, 62);
+    } },
+    camo: { color: '#6b7a3f', draw: x => [[60, 50, '#3f4a22'], [190, 90, '#a59a6a'], [90, 150, '#a59a6a'], [200, 200, '#3f4a22'], [50, 225, '#3f4a22'], [170, 30, '#3f4a22']]
+      .forEach(([a, b, col]) => { x.fillStyle = col; x.beginPath(); x.ellipse(a, b, 58, 26, a, 0, 7); x.fill(); }) },
+    shorts: { color: null, draw: x => { fill(x, '#d9822b', 0, 0, 256, 120); fill(x, '#a85f18', 0, 104, 256, 16); } },
+    tuxpants: { color: '#1b1d22', draw: x => { fill(x, '#555b66', 118, 0, 20, 256); fill(x, '#000', 0, 0, 256, 24); } }
+  };
+  // Stick a drawing on the front and back of a body block
+  function print(mesh, w, h, item, part) {
+    [false, true].forEach(back => {
+      const c = document.createElement('canvas'); c.width = c.height = 256;
+      item.draw(c.getContext('2d'), part, back);
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+        new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(c), transparent: true, roughness: .65 }));
+      m.position.z = back ? -.398 : .398; if (back) m.rotation.y = Math.PI;
+      mesh.add(m);
+    });
   }
 
   function backItem(name, add) {
@@ -164,7 +190,9 @@ const Avatar = (() => {
     head.push(...g.children.slice(before));
     // body: square torso, with arms and legs half its width
     const start = g.children.length;
-    shirt(c.shirt, c, add);
+    const top = SHIRTS[c.shirt], bottom = PANTS[c.pants];
+    if (top) c.torso = c.arms = top.color;
+    if (bottom) c.legs = bottom.color || c.head;
     backItem(c.back, add);
     extras.push(...g.children.slice(start));
     const torso = add(block(1.58, 1.59, .79, .02), c.torso, 0, 2.405, 0);
@@ -173,6 +201,8 @@ const Avatar = (() => {
       // legs run slightly up into the torso so breathing never opens a gap
       legs[side] = add(block(.775, 1.635, .79, .02), c.legs, s * .395, .8175, 0);
     });
+    if (top) { print(torso, 1.56, 1.57, top, 'torso'); arms.forEach(([m]) => print(m, .75, 1.57, top, 'arm')); }
+    if (bottom) legs.forEach(m => print(m, .755, 1.615, bottom, 'leg'));
     const chest = [torso, ...extras];
     const moving = [...head, ...chest, ...arms.flat(), ...legs];
     moving.forEach(m => { m.userData.rest = { p: m.position.clone(), z: m.rotation.z }; });
@@ -207,6 +237,12 @@ const Avatar = (() => {
         swing(legs[side], 1.6, a);
         arms[side].forEach(m => swing(m, 3, air ? -2.6 : -a));
       });
+    };
+    // Sword fighting: the right hand, and a swing around its shoulder
+    g.userData.hand = arms[0][0];
+    g.userData.swing = angle => {
+      const m = arms[0][0], { p } = m.userData.rest, dy = p.y - 3;
+      m.position.y = 3 + dy * Math.cos(angle); m.position.z = dy * Math.sin(angle); m.rotation.set(angle, 0, 0);
     };
     return g;
   }

@@ -279,7 +279,7 @@ app.post('/api/shop/:item', signedIn(async (req, res, me) => {
 
 app.put('/api/wear', signedIn(async (req, res, me) => {
   const { slot, item = null } = req.body || {};
-  if (!['hat', 'face', 'shirt', 'back'].includes(slot)) return res.status(400).json({ error: 'Unknown slot.' });
+  if (!['hat', 'face', 'shirt', 'pants', 'back'].includes(slot)) return res.status(400).json({ error: 'Unknown slot.' });
   if (item !== null && !(Object.hasOwn(ITEMS, item) && ITEMS[item].slot === slot && (await owned(me.id)).some(r => r.item === item)))
     return res.status(403).json({ error: "You don't own that." });
   await equip(pool, me.id, slot, item);

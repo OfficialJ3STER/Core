@@ -13,6 +13,38 @@ const Obby = (() => {
     $('obbyLock').hidden = !on;
     $('obbyShiftSetting').textContent = `Shift lock: ${on ? 'On' : 'Off'}`;
   }
+  let game = 'sky-obby', walking = false, hp = 100, kills = 0, deaths = 0, swungAt = -9, myId = 0, note = '';
+  const arena = () => game === 'sword-arena';
+  const now = () => performance.now() / 1000;
+
+  function sword(m) {
+    const g = new THREE.Group(), part = (w, h, d, col, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(col)); b.position.z = z; g.add(b); };
+    part(.16, .16, .5, '#5b3a22', .05); part(.75, .2, .14, '#ffb020', .36); part(.22, .08, 2.1, '#dfe7ea', 1.45);
+    g.position.set(0, -.65, .2); m.userData.hand.add(g);
+  }
+  function swingPose(m, at) {
+    const t = (now() - at) / .35;
+    if (t >= 0 && t < 1) m.userData.swing(-2.8 + 2.5 * t * t);
+  }
+  function attack() {
+    if (!running || !arena() || dead || menu || now() - swungAt < .5) return;
+    swungAt = now();
+    if (socket && socket.readyState === 1) socket.send('"swing"');
+  }
+  function healthBar(o) {
+    const c = o.bar.material.map.image, x = c.getContext('2d');
+    x.fillStyle = '#000a'; x.fillRect(0, 0, 128, 16);
+    x.fillStyle = o.hp > 50 ? '#2bb24c' : '#e5352b'; x.fillRect(2, 2, 124 * o.hp / 100, 12);
+    o.bar.material.map.needsUpdate = true;
+  }
+
+  function arenaLevel() {
+    solids = []; hazards = []; movers = []; spinners = []; checks = [];
+    check(0, 0, 0, 36, 36);
+    [[-9, -9], [9, 9], [-9, 9], [9, -9]].forEach(([x, z]) => floor(x, 1.5, z, 4, 4, '#8a6a4a'));
+    floor(0, .8, 0, 6, 6, '#8a949c');
+    goal = {}; // there is no finish line here
+  }
   let focus = null, wanted = 11; // smoothed camera
   let debris = [], dead = 0, lock = false, menu = false, unlockedAt = 0, me = '';
   let pitch = .4, dist = 11; // camera angle up/down and zoom
@@ -90,7 +122,7 @@ const Obby = (() => {
     const [head, face] = m.children;
     m.children.forEach(part => {
       if (!part.isMesh || part === face) return;
-      const bit = part.clone(false);
+      const bit = part.clone(part !== head);
       if (part === head) { const f = face.clone(); f.position.sub(head.position); bit.add(f); }
       part.matrixWorld.decompose(bit.position, bit.quaternion, bit.scale);
       scene.add(bit);
@@ -117,13 +149,14 @@ const Obby = (() => {
   const sweep = owner => { debris = debris.filter(d => { if (d.owner !== owner) return true; scene.remove(d.bit); return false; }); };
   function die() {
     if (dead || won) return;
-    falls++; dead = 1.6; shatter(model); model.visible = false;
+    if (arena()) { deaths++; hp = 0; dead = 3; } else { falls++; dead = 1.6; }
+    shatter(model); model.visible = false;
   }
   // Standing still breathes and blinks; otherwise run or jump
   function pose(m, moving, air, offset) {
     const t = performance.now() / 1000 + offset;
     const u = m.userData;
-    u.amount = (u.amount || 0) + ((moving ? 1 : 0) - (u.amount || 0)) * .15;
+    u.amount = (u.amount || 0) + ((moving ? 1 : 0) - (u.amount || 0)) * (moving ? .25 : .5);
     u.walk(clock * 11, u.amount, air);
     if (u.amount < .05 && !air) u.idle(t); else m.userData.blink(t % 3.6 > 3.45);
   }
@@ -151,28 +184,34 @@ const Obby = (() => {
     if (on) { unlock(); list(); $('obbyResume').focus(); } else { document.activeElement.blur(); grab(); }
   }
   function list() {
-    const rows = [[me + ' (you)', stage], ...[...others.values()].map(o => [o.name, o.to ? o.to[6] : 0])];
+    const rows = [[me + ' (you)', arena() ? kills : stage], ...[...others.values()].map(o => [o.name, arena() ? o.kills : o.to ? o.to[6] : 0])];
     const html = JSON.stringify(rows), box = $('obbyPlayers');
     if (box.dataset.rows === html) return;
     box.dataset.rows = html;
     box.replaceChildren(...rows.map(([name, s]) => {
       const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
-      a.textContent = name; b.textContent = `Stage ${Math.min(s + 1, 5)}`; li.append(a, b); return li;
+      a.textContent = name; b.textContent = arena() ? `${s} KOs` : `Stage ${Math.min(s + 1, 5)}`; li.append(a, b); return li;
     }));
   }
 
   function respawn() {
     dead = 0; focus = null; sweep(model); model.visible = true;
-    p.copy(checks[stage].spawn); v.set(0, 0, 0); ground = null; coyote = buffer = 0; yaw = 0;
+    p.copy(checks[stage].spawn);
+    if (arena()) { hp = 100; const a = Math.random() * Math.PI * 2; p.x += Math.sin(a) * 14; p.z += Math.cos(a) * 14; }
+    v.set(0, 0, 0); ground = null; coyote = buffer = 0; yaw = arena() ? Math.atan2(p.x, p.z) : 0;
   }
   function restart() {
     stage = 0; falls = 0; time = 0; won = false;
-    checks.forEach((c, i) => c.b.m.material.color.set(i ? '#8a949c' : '#2bb24c'));
+    checks.forEach((c, i) => c.b.m.material.color.set(i ? '#8a949c' : arena() ? '#6fae5a' : '#2bb24c'));
     $('obbyWin').hidden = true; respawn(); hud();
   }
   const show = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
   const best = () => { try { return Number(localStorage.getItem(bestKey)) || 0; } catch (e) { return 0; } };
   function hud() {
+    if (arena()) {
+      $('obbyInfo').textContent = `Health ${hp} · KOs ${kills} · Deaths ${deaths} · ${online}` + (note ? ` · ${note}` : '');
+      return;
+    }
     $('obbyInfo').textContent = `Stage ${Math.min(stage + 1, 5)}/5 · ${show(time)} · Falls ${falls}` + (best() ? ` · Best ${show(best())}` : '') + ` · ${online}`;
   }
   function win() {
@@ -200,7 +239,8 @@ const Obby = (() => {
     let fwd = -stick.y + (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
     const len = Math.max(1, Math.hypot(side, fwd)); side /= len; fwd /= len;
     // speed up and slow down over a moment instead of instantly
-    const ease = Math.min(1, STEP * (ground ? 11 : 7));
+    walking = !!(side || fwd);
+    const ease = Math.min(1, STEP * (ground ? (walking ? 11 : 28) : 7));
     v.x += ((side * Math.cos(yaw) - fwd * Math.sin(yaw)) * SPEED - v.x) * ease;
     v.z += ((-side * Math.sin(yaw) - fwd * Math.cos(yaw)) * SPEED - v.z) * ease;
 
@@ -246,7 +286,15 @@ const Obby = (() => {
   function addOther({ id, name, look, verified }) {
     removeOther(id);
     const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
-    others.set(id, { m, name: verified ? name + ' ✔' : name, to: null, dead: false, offset: id % 7 });
+    const o = { kills: 0, hp: 100, swungAt: -9 };
+    if (arena()) {
+      sword(m);
+      const c = document.createElement('canvas'); c.width = 128; c.height = 16;
+      o.bar = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+      o.bar.scale.set(3, .38, 1); o.bar.position.y = 4.8; m.add(o.bar);
+    }
+    others.set(id, { ...o, m, name: verified ? name + ' ✔' : name, to: null, dead: false, offset: id % 7 });
+    if (arena()) healthBar(others.get(id));
   }
   function removeOther(id) {
     const o = others.get(id);
@@ -256,12 +304,23 @@ const Obby = (() => {
   function count() { online = `${others.size + 1} playing`; }
   function connect() {
     online = 'Connecting…';
-    const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?game=sky-obby&app=1`);
+    const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?game=${game}&app=1`);
     ws.onmessage = e => {
       if (ws !== socket) return;
       const d = JSON.parse(e.data);
       // the server's clock keeps moving platforms in the same place for everyone
-      if (d.t === 'welcome') { skew = d.now - Date.now(); d.players.forEach(addOther); }
+      if (d.t === 'welcome') { skew = d.now - Date.now(); myId = d.you; d.players.forEach(addOther); }
+      else if (d.t === 'swing') { const o = others.get(d.id); if (o) o.swungAt = now(); }
+      else if (d.t === 'hp') {
+        const o = others.get(d.id);
+        if (d.id === myId) hp = d.hp; else if (o) { o.hp = d.hp; healthBar(o); }
+      }
+      else if (d.t === 'ko') {
+        const name = id => id === myId ? 'You' : (others.get(id) || {}).name || 'Someone';
+        if (d.by === myId) kills = d.kills; else if (others.has(d.by)) others.get(d.by).kills = d.kills;
+        if (d.by) { note = `${name(d.by)} KO'd ${name(d.id).replace('You', 'you')}`; setTimeout(() => { note = ''; }, 3000); }
+        if (d.id === myId) die();
+      }
       else if (d.t === 'join') addOther(d.player);
       else if (d.t === 'leave') removeOther(d.id);
       else if (d.t === 'state') d.players.forEach(([id, ...s]) => { const o = others.get(id); if (o) o.to = s; });
@@ -285,7 +344,7 @@ const Obby = (() => {
   function share(ms) {
     if (ms - sent < 66 || !socket || socket.readyState !== 1) return;
     sent = ms;
-    const moving = !won && Math.hypot(v.x, v.z) > .1;
+    const moving = !won && !dead && walking;
     socket.send(JSON.stringify([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +model.rotation.y.toFixed(2), moving ? 1 : 0, dead ? 2 : !ground && !won ? 1 : 0, stage]));
   }
   function drawOthers(dt) {
@@ -302,17 +361,19 @@ const Obby = (() => {
       else { at.x += (x - at.x) * k; at.y += (y - at.y) * k; at.z += (z - at.z) * k; }
       o.m.visible = true; o.m.rotation.y = r;
       pose(o.m, !!moving, !!air, o.offset);
+      if (arena()) swingPose(o.m, o.swungAt);
     });
   }
 
   function draw() {
-    const moving = !won && Math.hypot(v.x, v.z) > .1;
+    const moving = !won && !dead && walking;
     model.position.copy(p);
     // turn smoothly toward where you're heading
     const face = lock && !won ? yaw + Math.PI : moving ? Math.atan2(v.x, v.z) : model.rotation.y;
     model.rotation.y += Math.atan2(Math.sin(face - model.rotation.y), Math.cos(face - model.rotation.y)) * .25;
     dist += (wanted - dist) * .2;
     pose(model, moving, !ground && !won, 0);
+    if (arena()) swingPose(model, swungAt);
     const flat = Math.cos(pitch) * dist, eye = p.y + 1.4;
     // shift lock looks over the right shoulder
     const side = lock ? 1 : 0;
@@ -358,6 +419,7 @@ const Obby = (() => {
         return;
       }
       if (menu) return;
+      if (e.code === 'KeyF' && !e.repeat) return attack();
       if (e.code.startsWith('Shift') && !e.repeat) return shiftLock(!lock);
       if (e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter')) e.target.blur();
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -380,7 +442,7 @@ const Obby = (() => {
     // drag anywhere on the world to turn the camera
     let look = null;
     const c = $('obbyCanvas');
-    c.onpointerdown = e => { grab(); look = { id: e.pointerId, x: e.clientX, y: e.clientY }; c.setPointerCapture(e.pointerId); };
+    c.onpointerdown = e => { if (document.pointerLockElement && e.button === 0) attack(); grab(); look = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, click: e.button === 0 && !document.pointerLockElement }; c.setPointerCapture(e.pointerId); };
     c.onpointermove = e => {
       if (!look || look.id !== e.pointerId || document.pointerLockElement) return;
       turn((e.clientX - look.x) * 1.3, (e.clientY - look.y) * 1.3);
@@ -392,7 +454,9 @@ const Obby = (() => {
       const pixels = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
       wanted = Math.max(4, Math.min(30, wanted * Math.exp(pixels * .0012)));
     }, { passive: false });
-    c.onpointerup = c.onpointercancel = () => { look = null; };
+    c.onpointerup = e => { if (look && look.click && Math.hypot(e.clientX - look.sx, e.clientY - look.sy) < 8) attack(); look = null; };
+    c.onpointercancel = () => { look = null; };
+    $('obbyAttack').onpointerdown = e => { e.preventDefault(); attack(); };
 
     const pad = $('obbyStick'); let finger = null;
     const push = e => {
@@ -409,7 +473,9 @@ const Obby = (() => {
     $('obbyAgain').onclick = () => { restart(); grab(); };
   }
 
-  function open(look, user, done) {
+  function open(look, user, done, which) {
+    game = which || 'sky-obby'; kills = deaths = 0; hp = 100; note = ''; swungAt = -9; walking = false;
+    $('obbyAttack').hidden = !arena();
     onExit = done; bestKey = 'core-obby-best:' + user; me = user; debris = [];
     if (!renderer) {
       try { renderer = new THREE.WebGLRenderer({ canvas: $('obbyCanvas'), antialias: true }); }
@@ -423,8 +489,8 @@ const Obby = (() => {
     scene.fog = new THREE.Fog('#8fd0f5', 45, 110);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x555566, .85));
     const sun = new THREE.DirectionalLight(0xffffff, .55); sun.position.set(3, 6, 5); scene.add(sun);
-    level();
-    model = Avatar.build(look); model.scale.setScalar(.42); model.rotation.y = Math.PI; scene.add(model);
+    if (arena()) arenaLevel(); else level();
+    model = Avatar.build(look); model.scale.setScalar(.42); if (arena()) sword(model); model.rotation.y = Math.PI; scene.add(model);
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); showMenu(false); restart();
     model.rotation.y = Math.PI;

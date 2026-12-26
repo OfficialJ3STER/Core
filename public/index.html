@@ -134,6 +134,10 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 #obbyMenu>div{width:min(340px,90vw);max-height:90%;overflow:auto;background:var(--panel);padding:18px;border-radius:6px;text-align:center}
 #obbyPlayers{list-style:none;padding:0;text-align:left}
 #obbyPlayers li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
+#obbyAttack{position:absolute;right:calc(120px + env(safe-area-inset-right,0px));bottom:calc(24px + env(safe-area-inset-bottom,0px));width:88px;height:88px;border-radius:50%;background:#b3261ecc;color:#fff;font-weight:700;font-size:15px;touch-action:none}
+.game.sword i,.gamePage.sword i{background:linear-gradient(#2b3550 62%,#6fae5a 62%)}
+.game.sword i::before,.gamePage.sword i::before{left:47%;top:14%;width:7%;height:56%;background:#dfe7ea}
+.game.sword i::after,.gamePage.sword i::after{left:36%;top:62%;width:29%;height:7%;background:#ffb020}
 #obbyWin h2{margin-bottom:8px}
 @media(hover:hover) and (pointer:fine){#obbyStick,#obbyJump{display:none}}
 #app{min-height:100vh;display:flex;flex-direction:column}
@@ -180,13 +184,13 @@ h1 img.check{width:24px;height:24px}
 <div class="hello"><img id="me" alt="Your avatar"><div><strong>Hello, <span class="uname"></span></strong></div></div>
 <h1>Home</h1>
 <div class="head"><h2>My Friends (<span id="count">0</span>)</h2><button data-v="friends">See All ▸</button></div><div class="shelf friends" id="friendRow"></div>
-<div class="head"><h2>Games</h2></div><div class="shelf box"><button class="card game" id="openObby"><i></i><b>Sky Obby</b><span>Multiplayer obby</span></button></div>
+<div class="head"><h2>Games</h2></div><div class="shelf box"><button class="card game" id="openObby"><i></i><b>Sky Obby</b><span>Multiplayer obby</span></button><button class="card game sword" id="openSword"><i></i><b>Sword Arena</b><span>Multiplayer sword fighting</span></button></div>
 </div>
 <div id="gameView" hidden>
 <button class="link" data-v="home">◂ All games</button>
-<h1>Sky Obby</h1>
-<div class="gamePage"><i></i><div>
-<p>Race other players through 5 stages: stepping stones, stairs, red bars, moving platforms and spinners.</p>
+<h1 id="gameTitle"></h1>
+<div class="gamePage" id="gamePage"><i></i><div>
+<p id="gameAbout"></p>
 <p id="online"></p>
 <button class="btn" id="playObby">▶ Play</button>
 <div id="getApp" hidden><p role="alert"><b>Opening Core… If nothing happens, you need the Core app for Windows.</b></p>
@@ -245,6 +249,7 @@ h1 img.check{width:24px;height:24px}
 <div class="hud"><button id="obbyMenuButton">Menu</button><span id="obbyInfo"></span><button id="obbyLock" aria-pressed="false">Shift lock</button></div>
 <div id="obbyStick" aria-hidden="true"><div id="obbyKnob"></div></div>
 <button id="obbyJump">Jump</button>
+<button id="obbyAttack" hidden>Attack</button>
 <div id="obbyAim" hidden></div>
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div><h2>Players</h2><ul id="obbyPlayers"></ul>
 <p><button class="btn alt" id="obbyShiftSetting"></button></p><button class="btn" id="obbyResume">Resume</button><button class="btn" id="obbyReset">Reset</button><button class="btn alt" id="obbyLeave">Leave</button></div></div>
@@ -356,7 +361,7 @@ async function loadPlayers(){
       return row}));
   }catch(e){$('status').textContent=e.message}
 }
-const SLOTS={hat:"Hats",face:"Faces",shirt:"Shirts",back:"Back"};
+const SLOTS={hat:"Hats",face:"Faces",shirt:"Shirts",pants:"Pants",back:"Back"};
 let shop=null,tab="hat";
 async function openShop(keepView){
   try{shop=await api('/api/shop');applyMe(await api('/api/me'));if(!keepView){loadShop();loadWardrobe()}}catch(e){$('status').textContent=e.message}
@@ -370,7 +375,7 @@ function loadWardrobe(){
     const grid=el('div','shelf');
     grid.append(...mine.map(([id,it])=>{
       const card=el('div','card'),img=el('img','pic');img.alt="";
-      img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[slot]:id},slot==='shirt'?'front':slot==='back'?'back':undefined);
+      img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[slot]:id},slot==='shirt'||slot==='pants'?'front':slot==='back'?'back':undefined);
       const on=wearing(slot)===id,b=el('button','btn',on?"Take off":"Wear");
       b.onclick=async()=>{
         b.disabled=true;const colors={...draft};
@@ -397,7 +402,7 @@ function loadShop(){
     const b=el('button','btn',label);b.setAttribute('aria-pressed',slot===tab);b.onclick=()=>{tab=slot;loadShop()};return b}));
   $('items').replaceChildren(...Object.entries(shop.items).filter(([,it])=>it.slot===tab).map(([id,it])=>{
     const card=el('div','card'),img=el('img','pic');img.alt="";
-    img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[it.slot]:id},it.slot==='shirt'?'front':it.slot==='back'?'back':undefined);
+    img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[it.slot]:id},it.slot==='shirt'||it.slot==='pants'?'front':it.slot==='back'?'back':undefined);
     const mine=shop.owned.includes(id),on=wearing(it.slot)===id,out=it.limited&&!it.left&&!mine;
     const info=mine?(shop.serials[id]?`Owned · #${shop.serials[id]}`:"Owned"):`◆ ${it.price.toLocaleString()} Corium`;
     const b=el('button','btn',on?"Take off":mine?"Wear":out?"Sold out":"Buy");b.disabled=out;
@@ -467,32 +472,38 @@ $('authForm').onsubmit=async e=>{
   catch(x){$('authMsg').textContent=x.message}
 };
 // Each game has its own page, with its own link
-const GAME_LINK='#/games/sky-obby';
+const GAMES={
+  'sky-obby':{title:'Sky Obby',about:'Race other players through 5 stages: stepping stones, stairs, red bars, moving platforms and spinners.'},
+  'sword-arena':{title:'Sword Arena',about:'Sword fight other players. Click or press F to swing. Four hits knocks a player out.'}
+};
+let gameId='sky-obby';
 // The app opens the site with ?app=1 (and &play=1 to go straight into a game)
 const params=new URLSearchParams(location.search);
 let autoPlay=params.get('play')==='1',inApp=window.CoreApp===true;
 try{if(params.get('app')==='1')localStorage.setItem('core-app','1');inApp=inApp||localStorage.getItem('core-app')==='1'}catch(e){inApp=inApp||params.get('app')==='1'}
 if(location.search)history.replaceState(null,'',location.pathname+location.hash);
 function openApp(){
-  const link='core://play/sky-obby';
+  const link='core://play/'+gameId;
   if(/firefox/i.test(navigator.userAgent)){const f=el('iframe');f.hidden=true;f.src=link;document.body.append(f);setTimeout(()=>f.remove(),3000)}
   else location.href=link;
 }
 async function loadOnline(){
-  try{const n=(await api('/api/games')).online['sky-obby'];$('online').textContent=n===1?'1 player online':`${n} players online`}catch(e){$('online').textContent=''}
+  try{const n=(await api('/api/games')).online[gameId];$('online').textContent=n===1?'1 player online':`${n} players online`}catch(e){$('online').textContent=''}
 }
 function route(){
   if(!user)return;
-  if(location.hash===GAME_LINK){view="game";$('getApp').hidden=true;loadOnline();render();scrollTo(0,0)}
+  const id=location.hash.replace('#/games/','');
+  if(Object.hasOwn(GAMES,id)){view="game";gameId=id;$('gameTitle').textContent=GAMES[id].title;$('gameAbout').textContent=GAMES[id].about;$('gamePage').classList.toggle('sword',id==='sword-arena');$('getApp').hidden=true;loadOnline();render();scrollTo(0,0)}
   else if(view==="game"){view="home";render()}
 }
 addEventListener('hashchange',route);
-$('openObby').onclick=()=>{location.hash=GAME_LINK};
+$('openObby').onclick=()=>{location.hash='#/games/sky-obby'};
+$('openSword').onclick=()=>{location.hash='#/games/sword-arena'};
 setInterval(()=>{if(user&&view==="game"&&!document.hidden&&!$('app').hidden)loadOnline()},5000);
 $('playObby').onclick=()=>{
   if(!inApp){openApp();$('getApp').hidden=false;return}
   $('app').hidden=true;
-  const ok=Obby.open({...me.look,...me.wear,hat:me.hat},user,()=>{$('app').hidden=!user});
+  const ok=Obby.open({...me.look,...me.wear,hat:me.hat},user,()=>{$('app').hidden=!user},gameId);
   if(!ok){$('app').hidden=false;$('status').textContent="This device can't run 3D games."}
 };
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
