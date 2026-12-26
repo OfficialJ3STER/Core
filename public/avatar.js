@@ -37,13 +37,13 @@ const Avatar = (() => {
   function headShape(radius, h, r) {
     const p = [new THREE.Vector2(0, -h / 2)];
     [[-1, -Math.PI / 2], [1, 0]].forEach(([end, from]) => {
-      for (let i = 0; i <= 6; i++) {
-        const a = from + i * Math.PI / 12;
+      for (let i = 0; i <= 16; i++) {
+        const a = from + i * Math.PI / 32;
         p.push(new THREE.Vector2(radius - r + r * Math.cos(a), end * (h / 2 - r) + r * Math.sin(a)));
       }
     });
     p.push(new THREE.Vector2(0, h / 2));
-    return new THREE.LatheGeometry(p, 32);
+    return new THREE.LatheGeometry(p, 64);
   }
 
   // Hats sit on top of the head (its top is at y = 4.12)
@@ -78,10 +78,11 @@ const Avatar = (() => {
       m.position.set(x, y, z); g.add(m); return m;
     };
     // head
-    add(headShape(.45, .94, .22), c.head, 0, 3.65, 0);
+    // smooth shading on the head only, so the blocks keep their crisp edges
+    add(headShape(.45, .94, .22), c.head, 0, 3.65, 0).material.flatShading = false;
     // face: a 2D drawing wrapped around the front of the head
     const curve = .64 / .45;
-    const face = new THREE.Mesh(new THREE.CylinderGeometry(.458, .458, .64, 24, 1, true, -curve / 2, curve),
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(.458, .458, .64, 48, 1, true, -curve / 2, curve),
       new THREE.MeshBasicMaterial({ map: faceTexture(), transparent: true }));
     const open = face.material.map, shut = faceTexture(true);
     g.userData.blink = on => { face.material.map = on ? shut : open; };
