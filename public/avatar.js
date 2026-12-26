@@ -3,11 +3,12 @@ const Avatar = (() => {
   const DEFAULT = { head: '#f2c14e', torso: '#0b8f8f', arms: '#f2c14e', legs: '#34435e' };
   const full = look => Object.assign({}, DEFAULT, look || {});
 
-  function faceTexture() {
+  function faceTexture(shut) {
     const c = document.createElement('canvas'); c.width = c.height = 256;
     const x = c.getContext('2d');
     x.fillStyle = x.strokeStyle = '#1d2222'; x.lineCap = 'round'; x.lineWidth = 13;
     [80, 176].forEach(a => {
+      if (shut) { x.beginPath(); x.moveTo(a - 17, 94); x.lineTo(a + 17, 94); x.stroke(); return; }
       x.beginPath(); x.ellipse(a, 92, 17, 27, 0, 0, 7); x.fill();
       x.fillStyle = '#fff'; x.beginPath(); x.arc(a + 6, 81, 7, 0, 7); x.fill(); x.fillStyle = '#1d2222';
     });
@@ -28,18 +29,43 @@ const Avatar = (() => {
     // face: a flat 2D drawing on the front of the head
     const face = new THREE.Mesh(new THREE.PlaneGeometry(.64, .64),
       new THREE.MeshBasicMaterial({ map: faceTexture(), transparent: true }));
+    const open = face.material.map, shut = faceTexture(true);
+    g.userData.blink = on => { face.material.map = on ? shut : open; };
+    g.userData.shut = shut;
     face.position.set(0, 3.6, .66 * Math.cos(Math.PI / 6) + .004); g.add(face);
+    const head = [g.children[0], face], arms = [[], []];
     // body: tapered, wide at the shoulders
     const torso = new THREE.CylinderGeometry(1.1, .9, 1.45, 4); torso.rotateY(Math.PI / 4);
     add(torso, c.torso, 0, 2.38, 0, 0, .65);
     add(new THREE.CylinderGeometry(.17, .17, .08, 6).rotateX(Math.PI / 2), '#ffb020', 0, 2.55, .45);
-    [-1, 1].forEach(s => {
+    [-1, 1].forEach((s, side) => {
       const arm = add(box(.46, 1.15, .52), c.arms, s * 1.04, 2.43, 0);
       arm.rotation.z = s * .08;
-      add(box(.54, .4, .6), c.arms, s * 1.1, 1.69, 0);
+      const hand = add(box(.54, .4, .6), c.arms, s * 1.1, 1.69, 0);
+      arms[side] = [arm, hand];
       add(box(.6, 1.25, .66), c.legs, s * .34, .97, 0);
       add(box(.66, .4, .9), '#262b33', s * .35, .18, .1);
     });
+    const chest = g.children.filter(m => m.position.y > 2.3 && m.position.x === 0 && !head.includes(m));
+    const moving = [...head, ...chest, ...arms.flat()];
+    moving.forEach(m => { m.userData.rest = { p: m.position.clone(), z: m.rotation.z }; });
+    // Idle pose at t seconds: breathe, sway the arms, blink. Legs stay planted.
+    g.userData.idle = t => {
+      const breath = Math.sin(t * 2.2);
+      chest.forEach(m => { m.position.y = m.userData.rest.p.y + breath * .025; });
+      head.forEach(m => { m.position.y = m.userData.rest.p.y + breath * .045; });
+      arms.forEach((parts, side) => {
+        const s = side ? 1 : -1, swing = (breath + 1) * .025;
+        // turn arm and hand together around the shoulder
+        parts.forEach(m => {
+          const { p, z } = m.userData.rest, dx = p.x - s * .98, dy = p.y - 3, a = s * swing;
+          m.position.x = s * .98 + dx * Math.cos(a) - dy * Math.sin(a);
+          m.position.y = 3 + dx * Math.sin(a) + dy * Math.cos(a) + breath * .025;
+          m.rotation.z = z + a;
+        });
+      });
+      g.userData.blink(t % 3.6 > 3.45);
+    };
     return g;
   }
 
@@ -54,7 +80,7 @@ const Avatar = (() => {
     const cam = new THREE.PerspectiveCamera(30, aspect, .1, 100);
     cam.position.set(0, 2.6, 9.8); cam.lookAt(0, 2.05, 0); return cam;
   }
-  const dispose = m => m.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+  const dispose = m => m.userData.shut.dispose() || m.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
 
   // Small still picture, used in friend lists. One shared renderer.
   let shot; const cache = new Map();
@@ -82,6 +108,13 @@ const Avatar = (() => {
     canvas.onpointermove = e => { if (from !== null) { angle += (e.clientX - from) * .012; from = e.clientX; draw(); } };
     canvas.onpointerup = canvas.onpointercancel = () => { from = null; };
     canvas.onkeydown = e => { const d = { ArrowLeft: -.25, ArrowRight: .25 }[e.key]; if (d) { e.preventDefault(); angle += d; draw(); } };
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const tick = ms => {
+      requestAnimationFrame(tick);
+      if (!view || !canvas.offsetParent || still.matches) return;
+      view.model.userData.idle(ms / 1000); draw();
+    };
+    requestAnimationFrame(tick);
     return { set(look) { if (view) dispose(view.model); view = scene(look); draw(); } };
   }
   return { DEFAULT, full, picture, viewer };
