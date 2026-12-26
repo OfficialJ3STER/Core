@@ -38,11 +38,11 @@ module.exports = (server, currentUser) => {
     ws.on('pong', () => { ws.alive = true; });
     ws.on('error', () => {});
     ws.on('message', raw => {
-      // [x, y, z, facing, moving, in the air, stage]
+      // [x, y, z, facing, moving, in the air, stage, held tool]
       let s;
       try { s = JSON.parse(raw); } catch (e) { return; }
       if (s === 'swing') { if (game === 'sword-arena') swing(room, me); return; }
-      if (Array.isArray(s) && s.length === 7 && s.every(n => Number.isFinite(n) && Math.abs(n) < 1000)) {
+      if (Array.isArray(s) && s.length === 8 && s.every(n => Number.isFinite(n) && Math.abs(n) < 1000)) {
         // falling off or resetting in the arena
         if (game === 'sword-arena' && s[5] === 2 && me.state && me.state[5] !== 2 && me.hp > 0) knockOut(room, me, null);
         me.state = s;
@@ -58,7 +58,7 @@ module.exports = (server, currentUser) => {
   // The server decides who gets hit, so health can't be edited in the browser
   function swing(room, me) {
     const now = Date.now();
-    if (me.hp <= 0 || !me.state || now - me.swungAt < 450) return;
+    if (me.hp <= 0 || !me.state || me.state[7] !== 1 || now - me.swungAt < 450) return;
     me.swungAt = now; me.safeUntil = 0;
     tell(room, { t: 'swing', id: me.id }, me.ws);
     const [x, y, z, facing] = me.state;

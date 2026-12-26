@@ -17,19 +17,54 @@ const Obby = (() => {
   const arena = () => game === 'sword-arena';
   const now = () => performance.now() / 1000;
 
-  function sword(m) {
-    const g = new THREE.Group(), part = (w, h, d, col, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(col)); b.position.z = z; g.add(b); };
-    part(.16, .16, .5, '#5b3a22', .05); part(.75, .2, .14, '#ffb020', .36); part(.22, .08, 2.1, '#dfe7ea', 1.45);
-    g.position.set(0, -.65, .2); m.userData.hand.add(g);
+  // Tools work like a hotbar: press the number to hold one, click to use it.
+  // To add a tool, list it here and give it to a game in LOADOUTS.
+  const TOOLS = {
+    sword: {
+      name: 'Sword', icon: '🗡️', cooldown: .5, message: 'swing',
+      build() {
+        const g = new THREE.Group(), part = (w, h, d, col, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(col)); b.position.z = z; g.add(b); };
+        part(.16, .16, .5, '#5b3a22', .05); part(.75, .2, .14, '#ffb020', .36); part(.22, .08, 2.1, '#dfe7ea', 1.45);
+        g.position.set(0, -.65, .15);
+        return g;
+      },
+      // arm angle: held out in front, or swinging from overhead downwards
+      pose(t) { return t >= 0 && t < .35 ? -2.9 + 2.6 * (t / .35) ** 2 : -1.45; }
+    }
+  };
+  const LOADOUTS = { 'sword-arena': ['sword'] };
+  const loadout = () => LOADOUTS[game] || [];
+  let held = 0; // 0 is empty hands, 1 is the first hotbar slot
+
+  // every character gets the game's tools in its hand, hidden until held
+  function giveTools(m) {
+    m.userData.tools = loadout().map(id => { const t = TOOLS[id].build(); t.visible = false; m.userData.hand.add(t); return t; });
   }
-  function swingPose(m, at) {
-    const t = (now() - at) / .35;
-    if (t >= 0 && t < 1) m.userData.swing(-2.8 + 2.5 * t * t);
+  function holdPose(m, slot, usedAt) {
+    (m.userData.tools || []).forEach((t, i) => { t.visible = i + 1 === slot; });
+    const tool = TOOLS[loadout()[slot - 1]];
+    if (tool) m.userData.swing(tool.pose(now() - usedAt));
+  }
+  function equip(slot) {
+    if (!running || dead || menu || !loadout()[slot - 1]) return;
+    held = held === slot ? 0 : slot;
+    hotbar();
+  }
+  function hotbar() {
+    $('obbyHotbar').replaceChildren(...loadout().map((id, i) => {
+      const b = document.createElement('button'), n = document.createElement('small'), label = document.createElement('span');
+      n.textContent = i + 1; label.textContent = TOOLS[id].icon;
+      b.title = TOOLS[id].name; b.setAttribute('aria-label', TOOLS[id].name); b.setAttribute('aria-pressed', held === i + 1);
+      b.append(n, label); b.onclick = () => { b.blur(); equip(i + 1); };
+      return b;
+    }));
+    $('obbyAttack').hidden = !held;
   }
   function attack() {
-    if (!running || !arena() || dead || menu || now() - swungAt < .5) return;
+    const tool = TOOLS[loadout()[held - 1]];
+    if (!running || !tool || dead || menu || now() - swungAt < tool.cooldown) return;
     swungAt = now();
-    if (socket && socket.readyState === 1) socket.send('"swing"');
+    if (socket && socket.readyState === 1) socket.send(JSON.stringify(tool.message));
   }
   function healthBar(o) {
     const c = o.bar.material.map.image, x = c.getContext('2d');
@@ -150,7 +185,7 @@ const Obby = (() => {
   function die() {
     if (dead || won) return;
     if (arena()) { deaths++; hp = 0; dead = 3; } else { falls++; dead = 1.6; }
-    shatter(model); model.visible = false;
+    held = 0; hotbar(); shatter(model); model.visible = false;
   }
   // Standing still breathes and blinks; otherwise run or jump
   function pose(m, moving, air, offset) {
@@ -286,9 +321,9 @@ const Obby = (() => {
   function addOther({ id, name, look, verified }) {
     removeOther(id);
     const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
+    giveTools(m);
     const o = { kills: 0, hp: 100, swungAt: -9 };
     if (arena()) {
-      sword(m);
       const c = document.createElement('canvas'); c.width = 128; c.height = 16;
       o.bar = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
       o.bar.scale.set(3, .38, 1); o.bar.position.y = 4.8; m.add(o.bar);
@@ -345,7 +380,7 @@ const Obby = (() => {
     if (ms - sent < 66 || !socket || socket.readyState !== 1) return;
     sent = ms;
     const moving = !won && !dead && walking;
-    socket.send(JSON.stringify([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +model.rotation.y.toFixed(2), moving ? 1 : 0, dead ? 2 : !ground && !won ? 1 : 0, stage]));
+    socket.send(JSON.stringify([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2), +model.rotation.y.toFixed(2), moving ? 1 : 0, dead ? 2 : !ground && !won ? 1 : 0, stage, held]));
   }
   function drawOthers(dt) {
     const k = Math.min(1, dt * 14);
@@ -361,7 +396,7 @@ const Obby = (() => {
       else { at.x += (x - at.x) * k; at.y += (y - at.y) * k; at.z += (z - at.z) * k; }
       o.m.visible = true; o.m.rotation.y = r;
       pose(o.m, !!moving, !!air, o.offset);
-      if (arena()) swingPose(o.m, o.swungAt);
+      holdPose(o.m, o.to[7], o.swungAt);
     });
   }
 
@@ -373,7 +408,7 @@ const Obby = (() => {
     model.rotation.y += Math.atan2(Math.sin(face - model.rotation.y), Math.cos(face - model.rotation.y)) * .25;
     dist += (wanted - dist) * .2;
     pose(model, moving, !ground && !won, 0);
-    if (arena()) swingPose(model, swungAt);
+    holdPose(model, held, swungAt);
     const flat = Math.cos(pitch) * dist, eye = p.y + 1.4;
     // shift lock looks over the right shoulder
     const side = lock ? 1 : 0;
@@ -420,6 +455,8 @@ const Obby = (() => {
       }
       if (menu) return;
       if (e.code === 'KeyF' && !e.repeat) return attack();
+      const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+      if (digit && !e.repeat) return equip(Number(digit[1]));
       if (e.code.startsWith('Shift') && !e.repeat) return shiftLock(!lock);
       if (e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter')) e.target.blur();
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -475,7 +512,6 @@ const Obby = (() => {
 
   function open(look, user, done, which) {
     game = which || 'sky-obby'; kills = deaths = 0; hp = 100; note = ''; swungAt = -9; walking = false;
-    $('obbyAttack').hidden = !arena();
     onExit = done; bestKey = 'core-obby-best:' + user; me = user; debris = [];
     if (!renderer) {
       try { renderer = new THREE.WebGLRenderer({ canvas: $('obbyCanvas'), antialias: true }); }
@@ -489,8 +525,9 @@ const Obby = (() => {
     scene.fog = new THREE.Fog('#8fd0f5', 45, 110);
     scene.add(new THREE.HemisphereLight(0xffffff, 0x555566, .85));
     const sun = new THREE.DirectionalLight(0xffffff, .55); sun.position.set(3, 6, 5); scene.add(sun);
+    held = 0; hotbar();
     if (arena()) arenaLevel(); else level();
-    model = Avatar.build(look); model.scale.setScalar(.42); if (arena()) sword(model); model.rotation.y = Math.PI; scene.add(model);
+    model = Avatar.build(look); model.scale.setScalar(.42); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); showMenu(false); restart();
     model.rotation.y = Math.PI;
