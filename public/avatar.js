@@ -33,24 +33,39 @@ const Avatar = (() => {
     return geo;
   }
 
+  // Head: an upright cylinder with rounded top and bottom edges
+  function headShape(radius, h, r) {
+    const p = [new THREE.Vector2(0, -h / 2)];
+    [[-1, -Math.PI / 2], [1, 0]].forEach(([end, from]) => {
+      for (let i = 0; i <= 6; i++) {
+        const a = from + i * Math.PI / 12;
+        p.push(new THREE.Vector2(radius - r + r * Math.cos(a), end * (h / 2 - r) + r * Math.sin(a)));
+      }
+    });
+    p.push(new THREE.Vector2(0, h / 2));
+    return new THREE.LatheGeometry(p, 32);
+  }
+
   // Hats sit on top of the head (its top is at y = 4.12)
   function hat(name, add) {
-    const cyl = (a, b, h, n = 6) => new THREE.CylinderGeometry(a, b, h, n);
-    const turn = Math.PI / 6;
+    const cyl = (a, b, h, n = 24) => new THREE.CylinderGeometry(a, b, h, n);
     if (name === 'cap') {
-      add(block(1.12, .3, .98), '#d94b3d', 0, 4.2, 0);
-      add(new THREE.BoxGeometry(.8, .08, .5), '#d94b3d', 0, 4.1, .7);
+      add(cyl(.38, .48, .3), '#d94b3d', 0, 4.1, 0);
+      add(new THREE.BoxGeometry(.64, .07, .4), '#d94b3d', 0, 3.98, .58);
     } else if (name === 'headphones') {
-      add(new THREE.BoxGeometry(1.26, .14, .2), '#262b33', 0, 4.18, 0);
-      [-.6, .6].forEach(x => add(new THREE.BoxGeometry(.22, .55, .48), '#7b5cd6', x, 3.82, 0));
+      add(new THREE.BoxGeometry(1.08, .12, .2), '#262b33', 0, 4.17, 0);
+      [-.5, .5].forEach(x => {
+        add(new THREE.BoxGeometry(.08, .28, .2), '#262b33', x, 4.03, 0);
+        add(new THREE.BoxGeometry(.18, .48, .42), '#7b5cd6', x, 3.69, 0);
+      });
     } else if (name === 'antenna') {
       add(cyl(.04, .04, .4), '#8a949c', 0, 4.3, 0);
       add(new THREE.OctahedronGeometry(.17), '#38d6c4', 0, 4.58, 0);
     } else if (name === 'crown') {
-      add(cyl(.52, .47, .22), '#ffb020', 0, 4.22, 0, turn);
+      add(cyl(.45, .43, .22, 6), '#ffb020', 0, 4.14, 0);
       for (let i = 0; i < 6; i++) {
         const a = i * Math.PI / 3;
-        add(new THREE.ConeGeometry(.12, .28, 4), '#ffb020', Math.sin(a) * .41, 4.46, Math.cos(a) * .41);
+        add(new THREE.ConeGeometry(.11, .28, 4), '#ffb020', Math.sin(a) * .37, 4.38, Math.cos(a) * .37);
       }
     }
   }
@@ -62,25 +77,26 @@ const Avatar = (() => {
       const m = new THREE.Mesh(geo, mat(col));
       m.position.set(x, y, z); g.add(m); return m;
     };
-    // head: a rounded block
-    add(block(1.04, .84, .9, .14), c.head, 0, 3.7, 0);
-    // face: a flat 2D drawing on the front of the head
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(.8, .8),
+    // head
+    add(headShape(.45, .94, .22), c.head, 0, 3.65, 0);
+    // face: a 2D drawing wrapped around the front of the head
+    const curve = .64 / .45;
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(.458, .458, .64, 24, 1, true, -curve / 2, curve),
       new THREE.MeshBasicMaterial({ map: faceTexture(), transparent: true }));
     const open = face.material.map, shut = faceTexture(true);
     g.userData.blink = on => { face.material.map = on ? shut : open; };
     g.userData.shut = shut;
-    face.position.set(0, 3.71, .454); g.add(face);
+    face.position.set(0, 3.65, 0); g.add(face);
     const head = [g.children[0], face], arms = [[], []];
     const before = g.children.length;
     hat(c.hat, add);
     head.push(...g.children.slice(before));
-    // body: one big square block
-    const torso = add(block(1.72, 1.78, .8), c.torso, 0, 2.41, 0);
+    // body: square torso, with arms and legs half its width
+    const torso = add(block(1.58, 1.59, .79, .02), c.torso, 0, 2.405, 0);
     [-1, 1].forEach((s, side) => {
-      arms[side] = [add(block(.72, 1.38, .72), c.arms, s * 1.23, 2.49, 0)];
+      arms[side] = [add(block(.77, 1.59, .79, .02), c.arms, s * 1.225, 2.405, 0)];
       // legs run slightly up into the torso so breathing never opens a gap
-      add(block(.72, 1.56, .72), c.legs, s * .5, .78, 0);
+      add(block(.775, 1.635, .79, .02), c.legs, s * .395, .8175, 0);
     });
     const chest = [torso];
     const moving = [...head, ...chest, ...arms.flat()];
@@ -94,9 +110,9 @@ const Avatar = (() => {
         const s = side ? 1 : -1, swing = (breath + 1) * .025;
         // turn each arm around its shoulder, where it meets the torso
         parts.forEach(m => {
-          const { p, z } = m.userData.rest, dx = p.x - s * .87, dy = p.y - 3.1, a = s * swing;
-          m.position.x = s * .87 + dx * Math.cos(a) - dy * Math.sin(a);
-          m.position.y = 3.1 + dx * Math.sin(a) + dy * Math.cos(a) + breath * .025;
+          const { p, z } = m.userData.rest, dx = p.x - s * .84, dy = p.y - 3, a = s * swing;
+          m.position.x = s * .84 + dx * Math.cos(a) - dy * Math.sin(a);
+          m.position.y = 3 + dx * Math.sin(a) + dy * Math.cos(a) + breath * .025;
           m.rotation.z = z + a;
         });
       });
