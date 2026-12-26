@@ -93,6 +93,8 @@ img#me{width:96px;height:96px;background:var(--panel);border-radius:50%;box-shad
 .tag{font-size:11px;letter-spacing:.04em;background:#ffb020;color:#1d2222;border-radius:3px;padding:2px 6px;margin-left:8px;vertical-align:middle}
 .tag.red{background:#b3261e;color:#fff}
 .row small{display:block;font-weight:400;color:var(--muted)}
+img.badge{width:20px;height:20px;margin-left:6px;vertical-align:-3px;display:inline-block}
+h1 img.badge{width:28px;height:28px}
 </style>
 </head>
 <body>
@@ -176,6 +178,7 @@ async function api(url,method,body){
   return d;
 }
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e}
+function adminIcon(){const i=el('img','badge');i.src='admin.svg';i.alt='Admin';i.title='Admin';return i}
 function avatar(name){const i=el('img','pic');i.alt="";i.src=Avatar.picture(data.looks&&data.looks[name]);return i}
 async function act(name,method){
   try{const d=await api('/api/friends/'+encodeURIComponent(name),method);$('status').textContent=d.message||"";await load();return true}
@@ -228,7 +231,7 @@ async function openProfile(name){
   try{
     const p=await api('/api/users/'+encodeURIComponent(name));
     if(asked!==name)return;
-    $('pName').textContent=p.username;if(p.admin)$('pName').append(el('span','tag','Admin'));pViewer.set(p.look);
+    $('pName').textContent=p.username;if(p.admin)$('pName').append(adminIcon());pViewer.set(p.look);
     $('pStats').textContent=`Friends: ${p.friends} · Joined ${new Date(p.joined).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}`;
     $('pBio').textContent=p.mine?"":p.bio||"Nothing here yet.";$('bio').value=p.bio;$('bioForm').hidden=!p.mine;
   }catch(e){$('status').textContent=e.message}
@@ -239,7 +242,7 @@ async function loadPlayers(){
     $('players').replaceChildren(...users.map(u=>{
       const row=el('div','row'),who=el('strong'),open=el('button','link',u.username);
       open.onclick=()=>openProfile(u.username);who.append(open);
-      if(u.admin)who.append(el('span','tag','Admin'));if(u.banned)who.append(el('span','tag red','Banned'));
+      if(u.admin)who.append(adminIcon());if(u.banned)who.append(el('span','tag red','Banned'));
       if(u.bio)who.append(el('small','',u.bio));row.append(who);
       if(!u.admin)for(const [label,action,show] of [["Clear about","clearbio",u.bio],[u.banned?"Unban":"Ban",u.banned?"unban":"ban",true]]){
         if(!show)continue;const b=el('button','btn alt',label);
@@ -260,6 +263,7 @@ function applyMe(d){
   me=d;user=d.username;
   document.querySelectorAll('.adm').forEach(e=>e.hidden=!d.admin);$('players').replaceChildren();
   document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
+  document.querySelectorAll('.uname').forEach(e=>{if(d.admin)e.append(adminIcon())});
   $('me').src=Avatar.picture(d.look);draft=Avatar.full(d.look);showLook();$('newName').value=user;$('allow').checked=d.allowRequests;
 }
 async function save(url,method,body,done){
