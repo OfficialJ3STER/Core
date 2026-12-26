@@ -150,6 +150,46 @@ const Avatar = (() => {
     });
   }
 
+  // One feathered wing, painted with its root at the right edge
+  function wingTexture() {
+    const c = document.createElement('canvas'); c.width = c.height = 512;
+    const x = c.getContext('2d');
+    let seed = 7;
+    const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    // the top edge: up from the back to a rounded shoulder, then down to the outer end
+    const curve = (p0, p1, p2, t) => (1 - t) * (1 - t) * p0 + 2 * (1 - t) * t * p1 + t * t * p2;
+    const edge = t => t < .45
+      ? [curve(500, 440, 340, t / .45), curve(225, 60, 55, t / .45)]
+      : [curve(340, 180, 105, (t - .45) / .55), curve(55, 48, 250, (t - .45) / .55)];
+    function feather(a, b, angle, len, wide, shade) {
+      x.save(); x.translate(a, b); x.rotate(angle);
+      const g = x.createLinearGradient(0, -wide, 0, wide);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(1, shade);
+      x.fillStyle = g; x.strokeStyle = '#b9bec8'; x.lineWidth = 1.5;
+      x.beginPath(); x.moveTo(0, -wide * .5);
+      x.bezierCurveTo(len * .35, -wide, len * .85, -wide * .7, len, 0);
+      x.bezierCurveTo(len * .8, wide * .9, len * .3, wide, 0, wide * .5);
+      x.closePath(); x.fill(); x.stroke();
+      x.beginPath(); x.moveTo(4, 0); x.quadraticCurveTo(len * .5, wide * .12, len * .9, 0); x.stroke();
+      x.restore();
+    }
+    // rows from the back to the front: long flight feathers, then shorter fluffy ones
+    [[20, 150, 130, 17, '#cfd3db', 6], [24, 100, 60, 17, '#dde0e6', 0], [30, 60, 30, 15, '#e6e8ed', -4], [34, 34, 14, 12, '#eceef2', -8]]
+      .forEach(([count, base, extra, wide, shade, drop]) => {
+        for (let i = count; i >= 0; i--) {
+          const t = i / count, [a, b] = edge(t * .97);
+          const angle = 1.45 + t * .75 + (rand() - .5) * .16; // inner ones hang down, outer ones sweep out
+          const len = base + extra * Math.sin(Math.min(1, t * 1.25) * Math.PI / 2) + rand() * 18;
+          feather(a, b + drop + 8, angle, len, wide, shade);
+        }
+      });
+    for (let i = 0; i < 90; i++) {
+      const [a, b] = edge(rand() * .95);
+      feather(a, b + rand() * 26, 1.5 + rand() * .8, 24 + rand() * 20, 9, '#eef0f4');
+    }
+    return new THREE.CanvasTexture(c);
+  }
+
   function backItem(name, add) {
     const box = (w, h, d, col, x, y, z) => add(new THREE.BoxGeometry(w, h, d), col, x, y, z);
     if (name === 'backpack') {
@@ -160,9 +200,13 @@ const Avatar = (() => {
       const tilt = m => { m.rotation.z = -.7; };
       tilt(box(.2, 1.9, .1, '#cfd8dc', 0, 2.3, -.52)); tilt(box(.62, .14, .16, '#ffb020', .65, 3.07, -.52)); tilt(box(.15, .45, .14, '#5b3a22', .84, 3.29, -.52));
     } else if (name === 'wings') {
-      [-1, 1].forEach(s => [[.75, 3, 1.3, .42], [.95, 2.6, 1.6, .36], [.8, 2.2, 1.2, .32]].forEach(([x, y, w, h]) => {
-        const m = box(w, h, .08, '#f4f7ff', s * (x + .25), y, -.55); m.rotation.z = s * .3; m.rotation.y = s * .25;
-      }));
+      [1, -1].forEach(side => {
+        const m = add(new THREE.PlaneGeometry(3, 3), '#fff', side * -.06, 3.05, -.52);
+        // shape the geometry itself, because poses reset a part's rotation
+        m.geometry.translate(-1.44, -.09, 0); m.geometry.scale(side, 1, 1); m.geometry.rotateY(-side * .28);
+        m.material.dispose();
+        m.material = new THREE.MeshBasicMaterial({ map: wingTexture(), alphaTest: .4, side: THREE.DoubleSide });
+      });
     }
   }
 
