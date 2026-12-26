@@ -99,6 +99,7 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 .card{text-align:center}
 .card .btn{margin:6px 0 0}
 .btn:disabled{opacity:.5;cursor:default}
+.amt{font:inherit;width:130px;padding:5px 7px;border:1px solid var(--line);border-radius:3px}
 </style>
 </head>
 <body>
@@ -227,6 +228,7 @@ async function load(){
 }
 const refresh=()=>load().catch(e=>$('status').textContent=e.message);
 function signedIn(d){
+  $('players').replaceChildren();
   user=d.username;data={friends:[],incoming:[],outgoing:[]};last="";view="home";
   $('gate').hidden=!!user;$('app').hidden=!user;$('status').textContent="";
   if(!user)return;
@@ -254,9 +256,13 @@ async function loadPlayers(){
       open.onclick=()=>openProfile(u.username);who.append(open);
       if(u.admin)who.append(adminIcon());if(u.banned)who.append(el('span','tag red','Banned'));
       if(u.bio)who.append(el('small','',u.bio));row.append(who);
-      const give=el('button','btn','Give 100 Corium');
-      give.onclick=async()=>{if(await save(`/api/admin/users/${encodeURIComponent(u.username)}/corium`,'POST',{amount:100},"Sent 100 Corium to "+u.username+".")&&u.username===user)openShop(true)};
-      row.append(give);
+      const give=el('button','btn','Give Corium'),amt=el('input','amt');
+      amt.type='number';amt.min=1;amt.max=1000000000;amt.step=1;amt.placeholder='Amount';amt.setAttribute('aria-label','Corium to give '+u.username);
+      amt.onkeydown=e=>{if(e.key==='Enter')give.click()};
+      give.onclick=async()=>{const n=Number(amt.value);
+        if(!await save(`/api/admin/users/${encodeURIComponent(u.username)}/corium`,'POST',{amount:n},`Sent ${n.toLocaleString()} Corium to ${u.username}.`))return;
+        amt.value="";if(u.username===user)openShop(true)};
+      row.append(amt,give);
       if(!u.admin)for(const [label,action,show] of [["Clear about","clearbio",u.bio],[u.banned?"Unban":"Ban",u.banned?"unban":"ban",true]]){
         if(!show)continue;const b=el('button','btn alt',label);
         b.onclick=async()=>{if(await save(`/api/admin/users/${encodeURIComponent(u.username)}/${action}`,'POST',{},label+": done."))loadPlayers()};row.append(b)}
@@ -296,7 +302,7 @@ for(const [part,label] of [['head','Head'],['torso','Body'],['arms','Arms and ha
 $('saveLook').onclick=()=>setting({look:draft},"Avatar saved.");
 function applyMe(d){
   me=d;user=d.username;
-  document.querySelectorAll('.adm').forEach(e=>e.hidden=!d.admin);$('players').replaceChildren();
+  document.querySelectorAll('.adm').forEach(e=>e.hidden=!d.admin);
   document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
   document.querySelectorAll('.uname').forEach(e=>{if(d.admin)e.append(adminIcon())});
   $('me').src=Avatar.picture(d.look);draft=Avatar.full({...d.look,hat:d.hat});showLook();$('me').src=Avatar.picture(draft);

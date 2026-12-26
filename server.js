@@ -245,8 +245,8 @@ const adminOnly = fn => signedIn(async (req, res, me) => {
 
 app.post('/api/admin/users/:name/corium', adminOnly(async (req, res) => {
   const amount = (req.body || {}).amount;
-  if (!Number.isInteger(amount) || amount < 1 || amount > 10000)
-    return res.status(400).json({ error: 'Give between 1 and 10,000.' });
+  if (!Number.isInteger(amount) || amount < 1 || amount > 1000000000)
+    return res.status(400).json({ error: 'Enter a whole number from 1 to 1,000,000,000.' });
   const r = await pool.query(
     'UPDATE users SET corium=LEAST(corium::bigint+$2, 1000000000) WHERE lower(username)=lower($1)', [req.params.name, amount]);
   if (!r.rowCount) return res.status(404).json({ error: 'No player has that username.' });
