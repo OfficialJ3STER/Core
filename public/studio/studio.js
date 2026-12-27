@@ -50,7 +50,9 @@ async function showHome() {
 }
 
 let current = 0, saving = false, leaving = false;
+let projectName = '';
 async function openProject(p) {
+  projectName = p.name;
   toolbox();
   let project;
   try { project = await api('/api/projects/' + p.id); }
@@ -116,6 +118,7 @@ function input(type, value, label, change) {
 const svg = (body, color) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="${color}" aria-hidden="true" style="vertical-align:-2px;margin-right:4px">${body}</svg>`;
 const page = color => svg('<path d="M3 1h7l3 3v11H3z"/><path d="M5 7h6M5 10h6" stroke="#17181b" stroke-width="1.4"/>', color);
 const ICONS = {
+  folder: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
   root: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
   block: svg('<path d="M8 1l6 3-6 3-6-3z"/><path d="M2 5l5.5 3v7L2 12zM14 5L8.500 8v7l5.500-3z" opacity=".65"/>', '#8fb8ff'),
   ball: svg('<circle cx="8" cy="8" r="7"/><circle cx="5.5" cy="5.5" r="2" fill="#fff" opacity=".6"/>', '#ff8a8a'),
@@ -148,7 +151,7 @@ function panels() {
     closeMenu();
     $('tree').replaceChildren(...rows.map((r, i) => {
       const line = el('div', 'row'), name = iconed(el('button', 'name'), r.kind, r.name);
-      line.dataset.row = i; line.setAttribute('aria-selected', !!r.selected);
+      line.dataset.row = i; line.draggable = !!r.drag; line.setAttribute('aria-selected', !!r.selected);
       name.style.paddingLeft = 10 + r.depth * 16 + 'px'; name.setAttribute('aria-pressed', !!r.selected);
       line.append(name);
       if (r.add) { const plus = el('button', 'plus', '+'); plus.title = 'Insert into ' + r.name; plus.setAttribute('aria-label', plus.title); line.append(plus); }
@@ -164,6 +167,7 @@ function panels() {
     ...(d.lights ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range')]
       : [el('span', '', 'Material'), cell(choose(d.mat, Parts.MATERIALS, 'Material', v => Editor.change('mat', v)))]));
   if (d.kind === 'lighting') return $('props').replaceChildren(el('span', '', 'Time of day'), cell(choose(d.time, ['day', 'night'], 'Time of day', v => Editor.change('time', v))));
+  if (d.kind === 'folder') return $('props').replaceChildren(el('span', '', 'Name'), cell(input('text', d.name, 'Name', v => Editor.change('name', v))));
   const name = [el('span', '', 'Name'), cell(input('text', d.name, 'Name', v => Editor.change('name', v)))];
   if (d.kind === 'script') {
     const edit = el('button', 'primary', 'Edit code'); edit.onclick = () => openCode(d.script);
@@ -190,7 +194,7 @@ function panels() {
     el('span', '', 'Shape'), el('span', '', d.shape));
 }
 // The Explorer: click selects, Ctrl or Shift click selects more, double-click opens a script, + inserts
-const TYPES = { block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
+const TYPES = { folder: 'Folder', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
 let lastClick = { row: -1, at: 0 };
 $('tree').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -315,4 +319,38 @@ $('tbUpload').onclick = async () => {
   if (!name || !parts.length) return $('tbNote').textContent = 'Select parts or a script, then type a name.';
   try { await api('/api/toolbox', 'POST', { name, parts }); $('tbName').value = ''; $('tbNote').textContent = 'Uploaded. Everyone can use it now.'; toolbox(); }
   catch (e) { $('tbNote').textContent = e.message; }
+};
+
+// Drag things in the Explorer into folders and services
+let dragging = null;
+const target = e => { const line = e.target.closest('.row'), row = line && Editor.tree()[Number(line.dataset.row)]; return row && row.drop ? { line, key: row.drop } : null; };
+$('tree').ondragstart = e => { const row = Editor.tree()[Number(e.target.dataset.row)]; dragging = row.drag; e.dataTransfer.setData('text/plain', row.name); };
+$('tree').ondragover = e => { const t = target(e); if (dragging && t) { e.preventDefault(); t.line.classList.add('drop'); } };
+$('tree').ondragleave = e => { const line = e.target.closest('.row'); if (line) line.classList.remove('drop'); };
+$('tree').ondrop = e => { const t = target(e); e.preventDefault(); if (t) t.line.classList.remove('drop'); if (dragging && t) Editor.move(dragging, t.key); dragging = null; };
+
+// Studio settings stay on this computer
+let prefs = { speed: 24, move: 1, turn: 15 };
+try { Object.assign(prefs, JSON.parse(localStorage.getItem('corex-settings'))); } catch (e) {}
+Editor.settings(prefs);
+$('studioSet').onclick = () => { $('setSpeed').value = prefs.speed; $('setMove').value = prefs.move; $('setTurn').value = prefs.turn; $('studioDlg').returnValue = ''; $('studioDlg').showModal(); };
+$('studioDlg').onclose = () => {
+  if ($('studioDlg').returnValue !== 'ok') return;
+  const read = (id, min, max, old) => Math.min(max, Math.max(min, Number($(id).value) || old));
+  prefs = { speed: read('setSpeed', 4, 200, 24), move: read('setMove', .1, 16, 1), turn: read('setTurn', 1, 90, 15) };
+  try { localStorage.setItem('corex-settings', JSON.stringify(prefs)); } catch (e) {}
+  Editor.settings(prefs);
+};
+$('projectSet').onclick = () => {
+  $('setName').value = projectName;
+  $('setTime').value = Editor.parts().some(p => p.shape === 'lighting' && p.mat === 'night') ? 'night' : 'day';
+  $('projectDlg').returnValue = ''; $('projectDlg').showModal();
+};
+$('projectDlg').onclose = async () => {
+  if ($('projectDlg').returnValue !== 'ok') return;
+  Editor.change('time', $('setTime').value);
+  const name = $('setName').value.trim();
+  if (!name || name === projectName) return;
+  try { await api(`/api/projects/${current}/name`, 'PUT', { name }); projectName = name; $('title').textContent = name; }
+  catch (e) { $('state').textContent = e.message; }
 };

@@ -3,10 +3,10 @@ const Editor = (() => {
   const $ = id => document.getElementById(id);
   let sun, renderer, scene, cam, gizmo, outlines, pivot, parts = [], sel = [], frame = 0, last = 0;
   let mode = 'select', history = [], saved = '';
-  let globals = [], night = false, picked = null; // picked: a script or the Lighting settings
+  let folders = [], speed = 24, steps = { move: 1, turn: 15 }, snapping = true, globals = [], night = false, picked = null; // picked: a script or the Lighting settings
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
-  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
+  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
   function free(m) {
     scene.remove(m);
     m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
@@ -20,11 +20,11 @@ const Editor = (() => {
       rot: round([m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg)), grid: u.grid,
       ...(u.mat !== 'plastic' && { mat: u.mat }),
       ...(Parts.isLight(u.shape) && { brightness: u.brightness, range: u.range, angle: u.angle }),
-      ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
+      ...(u.in !== 'workspace' && { in: u.in }), ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
       ...(u.scripts.length && { scripts: copy(u.scripts) }) };
   }
   // everything in the project, the way it's saved
-  const serialize = () => [...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
+  const serialize = () => [...folders.map(f => ({ name: f.name, shape: 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
     ...(night ? [{ name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : [])];
   const snapshot = () => JSON.stringify(serialize());
   const scriptCount = () => parts.reduce((n, m) => n + m.userData.scripts.length, globals.length);
@@ -38,14 +38,41 @@ const Editor = (() => {
     return list;
   }
   function load(list) {
-    parts.forEach(free); parts = []; globals = []; picked = null;
+    parts.forEach(free); parts = []; globals = []; folders = []; picked = null;
     const dark = list.some(d => d.shape === 'lighting' && d.mat === 'night');
     if (dark !== night) { night = dark; relight(); }
     list.forEach(d => {
       if (d.shape === 'lighting') return;
       if (/script$/.test(d.shape)) globals.push({ name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
+      else if (d.shape === 'folder') folders.push({ name: d.name, id: d.id, in: d.in || 'workspace' });
       else make(d);
     });
+    show();
+  }
+  // which of Workspace, ReplicatedStorage or ServerScriptService something is in, through any folders
+  function root(key) { const seen = new Set(); let f; while ((f = folders.find(x => x.id === key)) && !seen.has(key)) { seen.add(key); key = f.in; } return ['replicated', 'server'].includes(key) ? key : 'workspace'; }
+  const show = () => parts.forEach(m => { m.visible = root(m.userData.in) === 'workspace'; });
+  const seen = () => parts.filter(m => m.visible);
+  function move(item, key) {
+    if (item.folder) {
+      for (let k = key, f; (f = folders.find(x => x.id === k)); k = f.in) if (f === item.folder) return;
+      item.folder.in = key;
+    } else if (item.part) {
+      const list = sel.includes(item.part) ? sel : [item.part];
+      if (root(key) !== 'workspace' && list.some(m => m.userData.shape === 'spawn')) return api.onNotice('The SpawnPoint has to stay in Workspace.');
+      list.forEach(m => { m.userData.in = key; });
+    } else {
+      const from = item.owner ? item.owner.userData.scripts : globals;
+      from.splice(from.indexOf(item.script), 1);
+      delete item.script.in; globals.push(Object.assign(item.script, { in: key }));
+      picked = null;
+    }
+    show(); commit();
+  }
+  function addFolder(key) {
+    if (folders.length >= 100) return api.onNotice('A project can hold up to 100 folders.');
+    const folder = { name: unique('Folder'), id: 'f' + Math.random().toString(36).slice(2, 10), in: key };
+    folders.push(folder); select([]); picked = { folder }; commit();
   }
   function relight() { if (sun) sun.dispose(); sun = Light.apply(renderer, scene, night); }
   function build(project) {
@@ -116,20 +143,20 @@ const Editor = (() => {
   // where new things go: in front of the camera, on whatever is there
   function ahead() {
     const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(0, 0), cam);
-    const hit = ray.intersectObjects(parts)[0];
+    const hit = ray.intersectObjects(seen())[0];
     return hit && hit.distance < 90 ? hit.point : cam.position.clone().addScaledVector(ray.ray.direction, 24);
   }
   const NAMES = { block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight',
     script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
   // names are how scripts find things, so keep new ones different
   function unique(base) {
-    const used = new Set([...parts.map(m => m.name), ...globals.map(g => g.name), ...parts.flatMap(m => m.userData.scripts.map(s => s.name))]);
+    const used = new Set([...parts.map(m => m.name), ...globals.map(g => g.name), ...folders.map(f => f.name), ...parts.flatMap(m => m.userData.scripts.map(s => s.name))]);
     let name = base;
     for (let i = 2; used.has(name); i++) name = base + i;
     return name;
   }
   const lights = () => parts.filter(m => Parts.isLight(m.userData.shape)).length;
-  function add(shape) {
+  function add(shape, into = 'workspace') {
     const light = Parts.isLight(shape);
     if (parts.length >= 1000) return api.onNotice('A project can hold up to 1,000 parts.');
     if (light && lights() >= 16) return api.onNotice('A project can hold up to 16 lights.');
@@ -137,7 +164,7 @@ const Editor = (() => {
     const size = shape === 'pointlight' ? [1.5, 1.5, 1.5] : shape === 'spotlight' ? [2, 2, 2] : shape === 'spawn' ? [8, 1, 8] : [4, 4, 4];
     const m = make({ name: unique(NAMES[shape]), shape, color: light ? '#ffd79a' : shape === 'spawn' ? '#d7d9de' : '#a3a7b0',
       pos: [Math.round(at.x), Math.round(at.y) + (light ? 8 : shape === 'spawn' ? 1 : 2), Math.round(at.z)], size, rot: [0, 0, 0] });
-    select(m); commit();
+    m.userData.in = into; show(); select(m); commit();
   }
   const STARTERS = {
     script: "-- A Script runs when the game starts.\n-- script.Parent is the part it is inside.\nlocal part = script.Parent\n\npart.Touched:Connect(function(hit)\n  local humanoid = hit.Parent:FindFirstChild(\"Humanoid\")\n  if humanoid then\n    print(\"Touched!\")\n    part.Color = Color3.fromRGB(0, 200, 90)\n  end\nend)\n",
@@ -178,6 +205,12 @@ const Editor = (() => {
     commit();
   }
   function remove() {
+    if (picked && picked.folder) { // what was inside moves up a level
+      const f = picked.folder;
+      [...folders, ...globals].forEach(x => { if (x.in === f.id) x.in = f.in; });
+      parts.forEach(m => { if (m.userData.in === f.id) m.userData.in = f.in; });
+      folders.splice(folders.indexOf(f), 1); picked = null; show(); api.onReload(); return commit();
+    }
     if (picked && picked.script) {
       const list = picked.owner ? picked.owner.userData.scripts : globals;
       list.splice(list.indexOf(picked.script), 1); picked = null; api.onReload(); return commit();
@@ -192,6 +225,7 @@ const Editor = (() => {
   }
   function change(key, value) {
     if (key === 'time') { night = value === 'night'; relight(); return commit(); }
+    if (picked && picked.folder) { if (key === 'name') picked.folder.name = value.trim().slice(0, 40) || picked.folder.name; return commit(); }
     if (picked && picked.script) {
       if (key === 'name') picked.script.name = value.trim().slice(0, 40) || picked.script.name;
       return commit();
@@ -212,9 +246,10 @@ const Editor = (() => {
   }
   function setMode(m) { mode = m; attach(); api.onChange(); }
   function setSnap(on) {
-    gizmo.setTranslationSnap(on ? 1 : null); gizmo.setRotationSnap(on ? Math.PI / 12 : null); gizmo.setScaleSnap(on ? 1 : null);
+    snapping = on;
+    gizmo.setTranslationSnap(on ? steps.move : null); gizmo.setRotationSnap(on ? THREE.MathUtils.degToRad(steps.turn) : null); gizmo.setScaleSnap(on ? steps.move : null);
   }
-
+  function settings(o) { speed = o.speed; steps = { move: o.move, turn: o.turn }; if (gizmo) setSnap(snapping); }
   function home() { cam.position.set(18, 14, 24); yaw = .65; pitch = -.42; }
   function focus() {
     if (!sel.length) return;
@@ -223,7 +258,7 @@ const Editor = (() => {
     cam.position.copy(box.getCenter(new THREE.Vector3())).addScaledVector(back, Math.min(120, size * 1.3 + 4));
   }
   // ground-sized parts are left out of "select all" and box selecting
-  const small = m => Math.max(m.scale.x, m.scale.z) < 128;
+  const small = m => m.visible && Math.max(m.scale.x, m.scale.z) < 128;
   const selectAll = () => select(parts.filter(small));
   // everything whose middle is inside a rectangle drawn on the screen
   function inside(x1, y1, x2, y2) {
@@ -243,7 +278,7 @@ const Editor = (() => {
     const axis = (a, b) => (keys[a] ? 1 : 0) - (keys[b] ? 1 : 0);
     const move = new THREE.Vector3(axis('KeyD', 'KeyA'), 0, axis('KeyS', 'KeyW')).applyQuaternion(cam.quaternion);
     move.y += axis('KeyE', 'KeyQ');
-    if (move.lengthSq()) cam.position.addScaledVector(move.normalize(), (keys.ShiftLeft || keys.ShiftRight ? 70 : 24) * dt);
+    if (move.lengthSq()) cam.position.addScaledVector(move.normalize(), (keys.ShiftLeft || keys.ShiftRight ? speed * 3 : speed) * dt);
     const c = $('canvas'), w = c.clientWidth, h = c.clientHeight;
     if (!w || !h) return;
     const size = renderer.getSize(new THREE.Vector2());
@@ -273,7 +308,7 @@ const Editor = (() => {
       if (drag && drag.button === 0 && drag.moved < 6) {
         const r = c.getBoundingClientRect(), ray = new THREE.Raycaster();
         ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam);
-        const hit = ray.intersectObjects(parts)[0];
+        const hit = ray.intersectObjects(seen())[0];
         if (e.ctrlKey || e.metaKey || e.shiftKey) { if (hit) toggle(hit.object); }
         else select(hit && hit.object);
       } else if (drag && drag.button === 0 && !$('band').hidden) {
@@ -309,31 +344,40 @@ const Editor = (() => {
   // What the Explorer's + button offers in each place
   const SHAPE_LIST = ['block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight'];
   const SCRIPT_LIST = ['script', 'localscript', 'modulescript'];
+  const ALL = ['folder', ...SHAPE_LIST, ...SCRIPT_LIST];
   function insert(type, into) {
-    if (SCRIPT_LIST.includes(type)) addScript(type, into); else add(type);
+    if (type === 'folder') addFolder(into);
+    else if (SCRIPT_LIST.includes(type)) addScript(type, into);
+    else if (type === 'spawn' && root(into) !== 'workspace') add(type);
+    else add(type, into);
   }
   function tree() {
     const rows = [];
     const row = (name, kind, depth, extra) => rows.push({ name, kind, depth, ...extra });
-    const script = (owner, x, depth) => row(x.name, x.type, depth, { selected: !!picked && picked.script === x, pick: () => pickScript(owner, x), toggle: () => pickScript(owner, x), open: () => api.onOpen(x) });
-    const holder = (name, kind, key, add, depth = 0) => {
-      row(name, kind, depth, { add, insert: type => insert(type, key) });
-      globals.filter(g => g.in === key).forEach(g => script(null, g, depth + 1));
+    const script = (owner, x, depth) => row(x.name, x.type, depth, { drag: { script: x, owner }, selected: !!picked && picked.script === x, pick: () => pickScript(owner, x), toggle: () => pickScript(owner, x), open: () => api.onOpen(x) });
+    const inside = (key, depth) => {
+      folders.filter(f => f.in === key).forEach(f => {
+        row(f.name, 'folder', depth, { id: f.id, drag: { folder: f }, drop: f.id, selected: !!picked && picked.folder === f, pick: () => { select([]); picked = { folder: f }; api.onChange(); }, add: ALL, insert: type => insert(type, f.id) });
+        inside(f.id, depth + 1);
+      });
+      parts.filter(m => m.userData.in === key).forEach(m => {
+        row(m.name, m.userData.shape, depth, { drag: { part: m }, selected: sel.includes(m), pick: () => select(m), toggle: () => toggle(m), add: SCRIPT_LIST, insert: type => addScript(type, m) });
+        m.userData.scripts.forEach(x => script(m, x, depth + 1));
+      });
+      globals.filter(g => g.in === key).forEach(g => script(null, g, depth));
     };
-    holder('Workspace', 'root', 'workspace', [...SHAPE_LIST, ...SCRIPT_LIST]);
-    parts.forEach(m => {
-      row(m.name, m.userData.shape, 1, { selected: sel.includes(m), pick: () => select(m), toggle: () => toggle(m), add: SCRIPT_LIST, insert: type => addScript(type, m) });
-      m.userData.scripts.forEach(x => script(m, x, 2));
-    });
-    row('Lighting', 'lighting', 0, { selected: !!picked && !!picked.lighting, pick: () => { select([]); picked = { lighting: true }; api.onChange(); }, add: ['pointlight', 'spotlight'], insert: type => add(type) });
-    holder('ReplicatedStorage', 'root', 'replicated', ['modulescript']);
-    holder('ServerScriptService', 'root', 'server', ['script', 'modulescript']);
+    const holder = (name, key) => { row(name, 'root', 0, { drop: key, add: ALL, insert: type => insert(type, key) }); inside(key, 1); };
+    holder('Workspace', 'workspace');
+    row('Lighting', 'lighting', 0, { selected: !!picked && !!picked.lighting, pick: () => { select([]); picked = { lighting: true }; api.onChange(); } });
+    holder('ReplicatedStorage', 'replicated');
+    holder('ServerScriptService', 'server');
     return rows;
   }
   const PLACES = { workspace: 'Workspace', server: 'ServerScriptService', replicated: 'ReplicatedStorage' };
   function current() {
+    if (picked && picked.folder) return { kind: 'folder', name: picked.folder.name };
     if (picked && picked.lighting) return { kind: 'lighting', time: night ? 'night' : 'day' };
-    if (picked) return { kind: 'script', name: picked.script.name, type: NAMES[picked.script.type], where: picked.owner ? picked.owner.name : PLACES[picked.script.in], script: picked.script };
+    if (picked) return { kind: 'script', name: picked.script.name, type: NAMES[picked.script.type], where: picked.owner ? picked.owner.name : PLACES[picked.script.in] || (folders.find(f => f.id === picked.script.in) || {}).name, script: picked.script };
     if (sel.length > 1) {
       const all = sel.map(m => ({ ...data(m), mat: m.userData.mat }));
       return { kind: 'many', count: sel.length, color: all[0].color, mat: all[0].mat, lights: all.every(d => Parts.isLight(d.shape)), brightness: all[0].brightness, range: all[0].range };
@@ -343,7 +387,7 @@ const Editor = (() => {
   // Toolbox: what's selected, as a list that can be uploaded
   function capture() {
     if (picked && picked.script) { const x = picked.script; return [{ name: x.name, shape: x.type, source: x.source }]; }
-    return sel.filter(m => m.userData.shape !== 'spawn').map(data);
+    return sel.filter(m => m.userData.shape !== 'spawn').map(m => ({ ...data(m), in: undefined }));
   }
   // puts an uploaded item in front of the camera, keeping its layout
   function place(list) {
@@ -361,7 +405,7 @@ const Editor = (() => {
     commit();
   }
   const api = {
-    capture, place,
+    capture, place, move, settings,
     onChange() {}, onSave() {}, onOpen() {}, onReload() {}, onNotice() {},
     add, addScript, duplicate, remove, undo, change, setMode, setSnap, focus, home, commit, tree, selectAll,
     mode: () => mode,

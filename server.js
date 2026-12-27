@@ -349,9 +349,15 @@ function cleanParts(list) {
   const out = [];
   for (const p of list) {
     if (!named(p)) return null;
+    const place = typeof p.in === 'string' && /^(workspace|replicated|server|f[a-z0-9]{1,10})$/.test(p.in);
+    if (p.shape === 'folder') {
+      if (!/^f[a-z0-9]{1,10}$/.test(p.id) || out.filter(o => o.shape === 'folder').length >= 100) return null;
+      out.push({ name: p.name, shape: 'folder', id: p.id, ...(place && { in: p.in }) });
+      continue;
+    }
     if (SCRIPTS.includes(p.shape)) { // a script that isn't inside a part
       if (!script({ ...p, type: p.shape })) return null;
-      out.push({ name: p.name, shape: p.shape, source: p.source, ...(['workspace', 'replicated'].includes(p.in) && { in: p.in }) });
+      out.push({ name: p.name, shape: p.shape, source: p.source, ...(place && p.in !== 'server' && { in: p.in }) });
       continue;
     }
     if (!SHAPES.includes(p.shape) || !/^#[0-9a-f]{6}$/i.test(p.color) || !vec(p.pos, -2000, 2000) || !vec(p.size, .1, 1024) || !vec(p.rot, -360, 360)) return null;
@@ -360,7 +366,7 @@ function cleanParts(list) {
     if (light && !(num(p.brightness, 0, 10) && num(p.range, 1, 120) && num(p.angle, 10, 160) && ++lights <= 16)) return null;
     if (p.scripts !== undefined && !(Array.isArray(p.scripts) && p.scripts.every(script))) return null;
     if (p.shape !== 'lighting' && ++parts > 1000) return null;
-    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(p.collide === false && { collide: false }), ...(p.anchored === false && { anchored: false }),
+    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(place && p.in !== 'workspace' && { in: p.in }), ...(p.collide === false && { collide: false }), ...(p.anchored === false && { anchored: false }),
       ...(p.mat && { mat: p.mat }), ...(light && { brightness: p.brightness, range: p.range, angle: p.angle }),
       ...(p.scripts && p.scripts.length && { scripts: p.scripts.map(s => ({ name: s.name, type: s.type, source: s.source })) }) });
   }
@@ -370,6 +376,12 @@ app.get('/api/projects/:id', signedIn(async (req, res, me) => {
   const r = await pool.query('SELECT id,name,template,parts,published IS NOT NULL AS published FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
   res.json(r.rows[0]);
+}));
+app.put('/api/projects/:id/name', signedIn(async (req, res, me) => {
+  const name = String((req.body || {}).name || '').trim();
+  if (!name || name.length > 40) return res.status(400).json({ error: 'Give it a name of up to 40 characters.' });
+  await pool.query('UPDATE projects SET name=$3 WHERE id=$1 AND user_id=$2', [projectId(req), me.id, name]);
+  res.json({});
 }));
 app.put('/api/projects/:id', signedIn(async (req, res, me) => {
   const parts = cleanParts((req.body || {}).parts);

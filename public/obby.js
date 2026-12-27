@@ -27,7 +27,9 @@ const Obby = (() => {
   function customLevel() {
     solids = []; hazards = []; movers = []; spinners = []; checks = []; built = []; touching = new Set();
     let spawn = new THREE.Vector3(0, 2, 0), lowest = 0;
+    const inWorkspace = key => { for (let i = 0, f; i < 101 && (f = level3.parts.find(x => x.shape === 'folder' && x.id === key)); i++) key = f.in; return !key || key === 'workspace'; };
     for (const d of level3.parts) {
+      if (d.size && !inWorkspace(d.in)) continue;
       if (!d.size || d.shape === 'lighting' || /script$/.test(d.shape)) continue;
       const m = Parts.make(d); scene.add(m); m.updateMatrixWorld(true);
       const light = Parts.isLight(d.shape);
