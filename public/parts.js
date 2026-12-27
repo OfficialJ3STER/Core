@@ -131,6 +131,13 @@ const Parts = (() => {
     if (l.isSpotLight) l.angle = THREE.MathUtils.degToRad(u.angle / 2);
   }
 
+  function gui(d) {
+    const e = document.createElement(d.shape === 'textbutton' ? 'button' : 'div');
+    e.textContent = d.shape === 'frame' ? '' : d.text;
+    e.style.cssText = `position:absolute;left:${d.x}px;top:${d.y}px;width:${d.w}px;height:${d.h}px;background:${d.color};color:#fff;border:0;border-radius:6px;display:flex;align-items:center;justify-content:center;overflow:hidden;font:bold 16px sans-serif;text-shadow:0 1px 2px #000;pointer-events:auto`;
+    return e;
+  }
+
   function make(d) {
     const mat = MATERIALS.includes(d.mat) ? d.mat : d.shape === 'terrain' ? 'grass' : 'plastic';
     const m = new THREE.Mesh(geometry(d.shape), surface(d.shape, d.color, mat, d.grid));
@@ -152,5 +159,5 @@ const Parts = (() => {
     retile(m);
     return m;
   }
-  return { make, retile, setMaterial, glow, isLight, MATERIALS };
+  return { gui, make, retile, setMaterial, glow, isLight, MATERIALS };
 })();

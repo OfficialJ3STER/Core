@@ -82,7 +82,9 @@ local function module(name, source, parent)
   return {Name = name, ClassName = 'ModuleScript', Parent = parent, source = source}
 end
 
+local last, made, make = 0, 0, nil
 local function part(id, name)
+  last = math.max(last, id)
   local touched, fire = signal()
   local p, children = {}, {}
   local gone = false
@@ -91,6 +93,7 @@ local function part(id, name)
     FindFirstChild = function(_, n) return find(children, n) end,
     WaitForChild = function(_, n) return find(children, n) end,
     GetChildren = function() return {table.unpack(children)} end,
+    Clone = function() local new = make(name) hset(last, 'Clone', id) return new end,
     IsA = function(_, c) return c == 'Part' or c == 'BasePart' end,
   }
   setmetatable(p, {__metatable = 'locked', __tostring = function() return name end,
@@ -103,7 +106,7 @@ local function part(id, name)
       if k == 'Position' or k == 'Size' or k == 'Rotation' then return v3(hget(id, k)) end
       if k == 'Color' then return Color3.new(hget(id, k)) end
       if k == 'Transparency' or k == 'CanCollide' or k == 'Material' or k == 'Brightness' or k == 'Range' or k == 'Enabled' then return (hget(id, k)) end
-      if k == 'Anchored' then return true end
+      if k == 'Anchored' then return (hget(id, k)) end
       local child = find(children, k)
       if child then return child end
       error(tostring(k) .. ' is not a valid member of ' .. name, 2)
@@ -111,15 +114,58 @@ local function part(id, name)
     __newindex = function(_, k, v)
       if k == 'Position' or k == 'Size' or k == 'Rotation' then hset(id, k, v.X, v.Y, v.Z)
       elseif k == 'Color' then hset(id, k, v.R, v.G, v.B)
-      elseif k == 'Transparency' or k == 'CanCollide' or k == 'Material' or k == 'Brightness' or k == 'Range' or k == 'Enabled' then hset(id, k, v)
+      elseif k == 'Transparency' or k == 'CanCollide' or k == 'Material' or k == 'Anchored' or k == 'Brightness' or k == 'Range' or k == 'Enabled' then hset(id, k, v)
       elseif k == 'Name' then byName[name] = nil name = tostring(v) byName[name] = p
-      elseif k ~= 'Anchored' then error(tostring(k) .. ' cannot be set on ' .. name, 2) end
+      elseif k == 'Parent' then if v == nil then methods.Destroy() end
+      else error(tostring(k) .. ' cannot be set on ' .. name, 2) end
     end})
   parts[id], fireTouched[id] = p, fire
   order[#order + 1] = p
   byName[name] = byName[name] or p
   return p, children
 end
+
+make = function(name)
+  assert(made < 300, 'a game can create up to 300 parts')
+  made = made + 1
+  last = last + 1
+  return (part(last, name))
+end
+local UDim2 = {new = function(a, b, c, d) return {XS = a or 0, XO = b or 0, YS = c or 0, YO = d or 0} end}
+UDim2.fromScale = function(x, y) return UDim2.new(x, 0, y, 0) end
+UDim2.fromOffset = function(x, y) return UDim2.new(0, x, 0, y) end
+local guiCount, clicks = 0, {}
+local function gui(class)
+  assert(guiCount < 100, 'a game can create up to 100 UI objects')
+  guiCount = guiCount + 1
+  local id, values = 100000 + guiCount, {}
+  local click, fire = signal()
+  clicks[id] = fire
+  hset(id, 'Gui', class)
+  local function destroy() hset(id, 'GuiGone') end
+  return setmetatable({}, {__metatable = 'locked',
+    __index = function(_, k)
+      if k == 'ClassName' then return class end
+      if k == 'Destroy' then return destroy end
+      if (k == 'Activated' or k == 'MouseButton1Click') and class == 'TextButton' then return click end
+      return values[k]
+    end,
+    __newindex = function(_, k, v)
+      values[k] = v
+      if k == 'Position' or k == 'Size' then hset(id, 'Gui' .. k, v.XS, v.XO, v.YS, v.YO)
+      elseif k == 'BackgroundColor3' or k == 'TextColor3' then hset(id, 'Gui' .. k, v.R, v.G, v.B)
+      elseif k == 'Text' or k == 'Visible' or k == 'TextSize' or k == 'BackgroundTransparency' then hset(id, 'Gui' .. k, v) end
+    end})
+end
+local __guiClick
+function __click(id) if clicks[id] then clicks[id]() elseif __guiClick then __guiClick(id) end end
+
+local Instance = {new = function(class)
+  if class == 'Frame' or class == 'TextLabel' or class == 'TextButton' then return gui(class) end
+  if class == 'ScreenGui' then return {ClassName = class} end
+  assert(class == 'Part', 'Instance.new cannot make a ' .. tostring(class) .. ' yet')
+  local p = make('Part') hset(last, 'New') return p
+end}
 
 workspace = folder('Workspace', function()
   local all = {table.unpack(order)}
@@ -146,7 +192,7 @@ local root = setmetatable({}, {__metatable = 'locked', __index = function(_, k)
 end, __newindex = function(_, k, v) if k == 'Position' then hset(0, 'Position', v.X, v.Y, v.Z) end end})
 local character = folder('Character', function() return {humanoid, root} end)
 rawset(root, 'Parent', character)
-local localPlayer = {Name = (hget(0, 'Name')), Character = character}
+local localPlayer = {PlayerGui = nil, Name = (hget(0, 'Name')), Character = character}
 local players = folder('Players', function() return {localPlayer} end, {
   GetPlayerFromCharacter = function(_, c) if c == character then return localPlayer end end,
   GetPlayers = function() return {localPlayer} end})
@@ -157,11 +203,16 @@ local services = {Workspace = workspace, Players = players, ReplicatedStorage = 
 local game = {GetService = function(_, n) return services[n] or error(tostring(n) .. ' is not a service CoreX has yet', 2) end}
 for k, v in pairs(services) do game[k] = v end
 
+math.clamp = function(n, a, b) return math.max(a, math.min(b, n)) end
+math.round = function(n) return math.floor(n + 0.5) end
+math.sign = function(n) return n > 0 and 1 or n < 0 and -1 or 0 end
+table.find = function(t, v) for i, x in ipairs(t) do if x == v then return i end end end
+string.split = function(s, sep) local out = {} sep = sep or ',' local from = 1 while true do local a, b = string.find(s, sep, from, true) if not a or #sep == 0 then break end out[#out + 1] = string.sub(s, from, a - 1) from = b + 1 end out[#out + 1] = string.sub(s, from) return out end
 local shared, loaded = {}, {}
 local safe = {assert = assert, error = error, ipairs = ipairs, next = next, pairs = pairs, pcall = pcall, select = select,
   tonumber = tonumber, tostring = tostring, type = type, unpack = table.unpack, rawget = rawget, rawset = rawset, rawequal = rawequal,
   setmetatable = setmetatable, getmetatable = getmetatable, math = math, string = string, table = table, coroutine = coroutine,
-  Vector3 = Vector3, Color3 = Color3, workspace = workspace, game = game, task = task, wait = task.wait,
+  Instance = Instance, UDim2 = UDim2, Vector3 = Vector3, Color3 = Color3, workspace = workspace, game = game, task = task, wait = task.wait,
   spawn = task.spawn, delay = task.delay, time = function() return clock end, typeof = type, _G = shared}
 local function say(kind)
   return function(...)
@@ -188,11 +239,14 @@ safe.require = function(m)
   return loaded[m]
 end
 
+local guiList = {}
+__guiClick = function(i) if guiList[i] then rawget(guiList[i], 'fire')() end end
+local playerGui = folder('PlayerGui', function() return guiList end)
 local scripts, holders = {}, {}
 function __part(id, name) local p, children = part(id, name) holders[id] = {p, children} end
 function __script(kind, name, source, id)
   local holder = holders[id]
-  local parent = holder and holder[1] or workspace
+  local parent = holder and holder[1] or (id == -2 and playerGui) or workspace
   if kind == 'modulescript' then
     local m = module(name, source, parent)
     if holder then table.insert(holder[2], m) else loose[#loose + 1] = m end
@@ -201,6 +255,7 @@ function __script(kind, name, source, id)
   end
 end
 function __boot()
+  localPlayer.PlayerGui = playerGui
   for _, s in ipairs(scripts) do
     local isLocal = s.kind == 'localscript'
     players.LocalPlayer = nil
@@ -223,12 +278,38 @@ function __frame(dt)
   end
   beat(dt)
 end
+function __gui(i, name, class)
+  local clicked, fire = signal()
+  local o = {}
+  local keys = {Text = true, Visible = true, BackgroundColor3 = true}
+  setmetatable(o, {__metatable = 'locked', __index = function(_, k)
+      if k == 'Name' then return name end
+      if k == 'ClassName' then return class end
+      if k == 'MouseButton1Click' or k == 'Activated' then return clicked end
+      if k == 'BackgroundColor3' then return Color3.new(hget(-i, k)) end
+      if keys[k] then return (hget(-i, k)) end
+      error(tostring(k) .. ' is not a valid member of ' .. name, 2)
+    end, __newindex = function(_, k, v)
+      assert(keys[k], tostring(k) .. ' cannot be set on ' .. name)
+      if k == 'BackgroundColor3' then hset(-i, k, v.R, v.G, v.B) else hset(-i, k, v) end
+    end})
+  guiList[#guiList + 1] = o
+  rawset(o, 'fire', fire)
+end
+
 function __touch(id) if fireTouched[id] and parts[id].Parent then fireTouched[id](root) end end
 function __died() fireDied() end
 `;
   // host: { get(id, key) -> [values], set(id, key, values), log(kind, text) }
   // parts: [{ id, name, scripts }], loose: scripts that aren't inside a part
-  function start(host, parts, loose) {
+  // Lua has no +=, so turn "a.b += c" into "a.b = a.b + (c)" before running
+  const TERM = String.raw`(?:-|#|not )?(?:"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*\)|[\w.]+(?:[ \t]*(?:\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*\)|\[[^\]\n]*\]|[.:]\w+))*)`;
+  const COMPOUND = new RegExp(String.raw`^([^\n"'-]*?)\b([A-Za-z_]\w*(?:\.\w+|\[\w+\])*)[ \t]*(\.\.|[-+*\/%^])=[ \t]*(${TERM}(?:[ \t]*(?:\.\.|==|~=|<=|>=|[-+*\/%^<>]|\band\b|\bor\b)[ \t]*${TERM})*)`, 'gm');
+  const expand = source => source.replace(COMPOUND, '$1$2 = $2 $3 ($4)');
+  // Luau's `hi {name}` strings
+  const interpolate = source => source.replace(/`((?:\\.|[^`\\\n])*)`/g, (all, body) =>
+    '(' + body.split(/\{([^{}]*)\}/).map((bit, i) => i % 2 ? `tostring(${bit})` : '"' + bit.replace(/(?<!\\)"/g, '\\"') + '"').join(' .. ') + ')');
+  function start(host, parts, loose, ui = []) {
     const { lua, lauxlib, lualib, to_luastring, to_jsstring } = fengari;
     const L = lauxlib.luaL_newstate();
     for (const [name, open] of [['_G', lualib.luaopen_base], ['table', lualib.luaopen_table], ['string', lualib.luaopen_string],
@@ -282,14 +363,16 @@ function __died() fireDied() end
     if (lauxlib.luaL_loadstring(L, to_luastring(PRELUDE)) !== lua.LUA_OK || lua.lua_pcall(L, 0, 0, 0) !== lua.LUA_OK) {
       throw new Error(text(L, -1));
     }
-    const add = (s, id) => call('__script', s.type, s.name, s.source, id);
+    const add = (s, id) => call('__script', s.type, s.name, expand(interpolate(s.source)), id);
     for (const p of parts) { call('__part', p.id, p.name); p.scripts.forEach(s => add(s, p.id)); }
-    loose.forEach(s => add(s, -1));
+    ui.forEach((g, i) => call('__gui', i + 1, g.name, g.shape));
+    loose.forEach(s => add(s, s.in === 'startergui' ? -2 : -1));
     call('__boot');
     return {
       frame: dt => call('__frame', dt),
       touch: id => call('__touch', id),
       died: () => call('__died'),
+      click: id => call('__click', id),
       stop() { dead = true; }
     };
   }

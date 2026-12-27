@@ -55,8 +55,16 @@ const Obby = (() => {
 
   // Scripts see and change the game only through these two functions
   const hex = c => '#' + c.getHexString();
+  let guiEls = [];
   const scriptHost = {
     get(id, key) {
+      if (id < 0) {
+        const e = guiEls[-id - 1];
+        if (!e) return [];
+        if (key === 'Text') return [e.textContent];
+        if (key === 'Visible') return [e.style.display !== 'none'];
+        return (e.style.backgroundColor.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(n => n / 255);
+      }
       if (id === 0) {
         if (key === 'Name') return [me];
         if (key === 'Position') return [p.x, p.y + TALL / 2, p.z];
@@ -70,6 +78,7 @@ const Obby = (() => {
       if (key === 'Color') return [m.material.color.r, m.material.color.g, m.material.color.b];
       if (key === 'Transparency') return [1 - (m.material.transparent ? m.material.opacity : 1)];
       if (key === 'CanCollide') return [part.collide];
+      if (key === 'Anchored') return [!part.falls];
       if (key === 'Material') return [m.userData.mat];
       if (key === 'Brightness') return [m.userData.brightness ?? 0];
       if (key === 'Range') return [m.userData.range ?? 0];
@@ -77,6 +86,14 @@ const Obby = (() => {
       return [];
     },
     set(id, key, values) {
+      if (id < 0) {
+        const e = guiEls[-id - 1];
+        if (!e) return;
+        if (key === 'Text') e.textContent = String(values[0]).slice(0, 200);
+        else if (key === 'Visible') e.style.display = values[0] ? 'flex' : 'none';
+        else e.style.backgroundColor = `rgb(${values.slice(0, 3).map(n => Math.round((Number(n) || 0) * 255)).join()})`;
+        return;
+      }
       const num = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
       const three = (lo, hi) => values.slice(0, 3).map(v => num(v, lo, hi));
       const v0 = values[0];
@@ -87,11 +104,24 @@ const Obby = (() => {
         else if (key === 'Position' && !dead) { p.fromArray(three(-4000, 4000)); p.y -= TALL / 2; v.set(0, 0, 0); ground = null; focus = null; }
         return;
       }
+      if (key.startsWith('Gui')) return gui(id, key, values);
+      if (key === 'New' || key === 'Clone') {
+        const from = key === 'Clone' && built[values[0] - 1];
+        const m = Parts.make(from ? { ...level3.parts.find(d => d.name === from.m.name), name: from.m.name, shape: from.m.userData.shape, color: '#' + from.m.material.color.getHexString(),
+          pos: from.m.position.toArray(), size: from.m.scale.toArray(), rot: [from.m.rotation.x, from.m.rotation.y, from.m.rotation.z].map(THREE.MathUtils.radToDeg), mat: from.m.userData.mat }
+          : { name: 'Part', shape: 'block', color: '#a3a7b0', pos: [0, 10, 0], size: [4, 1, 2], rot: [0, 0, 0] });
+        scene.add(m);
+        const light = Parts.isLight(m.userData.shape);
+        const made = built[id - 1] = { m, id, scripts: [], collide: from ? from.collide : true, solid: !light, falls: from ? from.falls : false, vy: 0 };
+        if (!light) { shape(made); solids.push(made); }
+        return;
+      }
       const part = built[id - 1], m = part && part.m;
       if (!m) return;
       let moved = false;
       const before = m.position.clone();
       if (key === 'Destroy') { scene.remove(m); part.gone = true; solids = solids.filter(s => s !== part); if (ground === part) ground = null; }
+      else if (key === 'Anchored') { part.falls = !v0 && part.solid; part.vy = 0; }
       else if (key === 'Position') { m.position.fromArray(three(-4000, 4000)); moved = true; }
       else if (key === 'Size') { m.scale.fromArray(three(.1, 1024)); Parts.retile(m); moved = true; }
       else if (key === 'Rotation') { m.rotation.set(...three(-36000, 36000).map(THREE.MathUtils.degToRad)); moved = true; }
@@ -114,12 +144,37 @@ const Obby = (() => {
       if (window.parent !== window) window.parent.postMessage({ output: kind, text }, location.origin);
     }
   };
+  const guis = new Map();
+  function gui(id, key, v) {
+    if (key === 'Gui') {
+      const e = document.createElement(v[0] === 'TextButton' ? 'button' : 'div');
+      e.style.cssText = 'position:fixed;left:0;top:0;width:200px;height:50px;z-index:20;border:0;background:#fff;color:#111;font:16px sans-serif;display:grid;place-items:center;overflow:hidden';
+      e.onclick = () => { if (scripts) scripts.click(id); e.blur(); };
+      ($('obbyLog').parentNode || document.body).append(e); guis.set(id, e); return;
+    }
+    const e = guis.get(id); if (!e) return;
+    const n = v.map(Number), rgb = () => `rgb(${n.map(c => Math.round(c * 255))})`;
+    if (key === 'GuiGone') { e.remove(); guis.delete(id); }
+    else if (key === 'GuiText') e.textContent = String(v[0]).slice(0, 200);
+    else if (key === 'GuiVisible') e.style.display = v[0] ? 'grid' : 'none';
+    else if (key === 'GuiTextSize') e.style.fontSize = Math.min(100, n[0]) + 'px';
+    else if (key === 'GuiBackgroundTransparency') e.style.background = n[0] >= 1 ? 'transparent' : e.style.backgroundColor;
+    else if (key === 'GuiBackgroundColor3') e.style.backgroundColor = rgb();
+    else if (key === 'GuiTextColor3') e.style.color = rgb();
+    else { const [a, b] = key === 'GuiPosition' ? ['left', 'top'] : ['width', 'height']; e.style[a] = `calc(${n[0] * 100}% + ${n[1]}px)`; e.style[b] = `calc(${n[2] * 100}% + ${n[3]}px)`; }
+  }
   function startScripts() {
+    guis.forEach(e => e.remove()); guis.clear();
     scripts = null; $('obbyLog').replaceChildren();
-    const loose = level3.parts.filter(d => /script$/.test(d.shape)).map(d => ({ type: d.shape, name: d.name, source: d.source }));
+    let layer = document.getElementById('startLayer');
+    if (!layer) { layer = document.createElement('div'); layer.id = 'startLayer'; layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2'; $('obbyLog').parentNode.append(layer); }
+    const ui = level3.parts.filter(d => ['frame', 'textlabel', 'textbutton'].includes(d.shape));
+    guiEls = ui.map((d, i) => { const e = Parts.gui(d); e.onclick = () => { e.blur(); if (scripts) scripts.click(i + 1); }; return e; });
+    layer.replaceChildren(...guiEls);
+    const loose = level3.parts.filter(d => /script$/.test(d.shape)).map(d => ({ type: d.shape, name: d.name, source: d.source, in: d.in }));
     if (!loose.length && !built.some(b => b.scripts.length)) return;
     const list = built.map(b => ({ id: b.id, name: b.m.name, scripts: b.scripts }));
-    try { scripts = Scripts.start(scriptHost, list, loose); } catch (e) { scriptHost.log('error', 'Scripts could not start.'); }
+    try { scripts = Scripts.start(scriptHost, list, loose, ui); } catch (e) { scriptHost.log('error', 'Scripts could not start.'); }
   }
 
   // Unanchored parts drop until they land on a part that can be collided with
@@ -704,6 +759,7 @@ const Obby = (() => {
     return true;
   }
   function close() {
+    guis.forEach(e => e.remove()); guis.clear();
     if (!running) return;
     running = false; if (scripts) scripts.stop(); scripts = null; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; cancelAnimationFrame(frame); release(); disconnect(); $('obby').hidden = true;
     model.userData.shut.dispose();

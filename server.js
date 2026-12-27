@@ -349,7 +349,12 @@ function cleanParts(list) {
   const out = [];
   for (const p of list) {
     if (!named(p)) return null;
-    const place = typeof p.in === 'string' && /^(workspace|replicated|server|f[a-z0-9]{1,10})$/.test(p.in);
+    const place = typeof p.in === 'string' && /^(workspace|replicated|server|startergui|f[a-z0-9]{1,10})$/.test(p.in);
+    if (['frame', 'textlabel', 'textbutton'].includes(p.shape)) {
+      if (out.filter(o => 'w' in o).length >= 100 || !/^#[0-9a-f]{6}$/i.test(p.color) || !num(p.x, -2000, 2000) || !num(p.y, -2000, 2000) || !num(p.w, 1, 2000) || !num(p.h, 1, 2000)) return null;
+      out.push({ name: p.name, shape: p.shape, color: p.color, x: p.x, y: p.y, w: p.w, h: p.h, text: String(p.text || '').slice(0, 200) });
+      continue;
+    }
     if (p.shape === 'folder') {
       if (!/^f[a-z0-9]{1,10}$/.test(p.id) || out.filter(o => o.shape === 'folder').length >= 100) return null;
       out.push({ name: p.name, shape: 'folder', id: p.id, ...(place && { in: p.in }) });

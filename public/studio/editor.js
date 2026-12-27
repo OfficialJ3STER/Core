@@ -3,7 +3,7 @@ const Editor = (() => {
   const $ = id => document.getElementById(id);
   let sun, renderer, scene, cam, gizmo, outlines, pivot, parts = [], sel = [], frame = 0, last = 0;
   let mode = 'select', history = [], saved = '';
-  let folders = [], speed = 24, steps = { move: 1, turn: 15 }, snapping = true, globals = [], night = false, picked = null; // picked: a script or the Lighting settings
+  let guis = [], folders = [], speed = 24, steps = { move: 1, turn: 15 }, snapping = true, globals = [], night = false, picked = null; // picked: a script or the Lighting settings
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
   const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
@@ -24,7 +24,7 @@ const Editor = (() => {
       ...(u.scripts.length && { scripts: copy(u.scripts) }) };
   }
   // everything in the project, the way it's saved
-  const serialize = () => [...folders.map(f => ({ name: f.name, shape: 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
+  const serialize = () => [...guis, ...folders.map(f => ({ name: f.name, shape: 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
     ...(night ? [{ name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : [])];
   const snapshot = () => JSON.stringify(serialize());
   const scriptCount = () => parts.reduce((n, m) => n + m.userData.scripts.length, globals.length);
@@ -38,7 +38,7 @@ const Editor = (() => {
     return list;
   }
   function load(list) {
-    parts.forEach(free); parts = []; globals = []; folders = []; picked = null;
+    parts.forEach(free); parts = []; globals = []; folders = []; guis = []; picked = null;
     const dark = list.some(d => d.shape === 'lighting' && d.mat === 'night');
     if (dark !== night) { night = dark; relight(); }
     list.forEach(d => {
@@ -46,10 +46,32 @@ const Editor = (() => {
       if (d.shape === 'block' && d.name === 'Ground' && d.color === '#5f9e47') d = { ...d, shape: 'terrain', mat: 'grass', pos: [d.pos[0], d.pos[1] + d.size[1] / 2 - 8, d.pos[2]], size: [d.size[0], 16, d.size[2]] };
       if (d.shape === 'lighting') return;
       if (/script$/.test(d.shape)) globals.push({ name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
+      else if (GUI_LIST.includes(d.shape)) guis.push({ ...d });
       else if (d.shape === 'folder') folders.push({ name: d.name, id: d.id, in: d.in || 'workspace' });
       else make(d);
     });
-    show();
+    show(); drawGui();
+  }
+  // the StarterGui preview over the viewport; drag a piece to move it
+  function drawGui() {
+    let layer = $('guiLayer');
+    if (!layer) { layer = document.createElement('div'); layer.id = 'guiLayer'; layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden'; $('canvas').after(layer); }
+    layer.replaceChildren(...guis.map(g => {
+      const e = Parts.gui(g);
+      if (picked && picked.gui === g) e.style.outline = '2px solid #4da3ff';
+      e.onpointerdown = down => {
+        const x = down.clientX - g.x, y = down.clientY - g.y;
+        e.setPointerCapture(down.pointerId);
+        e.onpointermove = m => { g.x = Math.round(m.clientX - x); g.y = Math.round(m.clientY - y); e.style.left = g.x + 'px'; e.style.top = g.y + 'px'; };
+        e.onpointerup = () => { e.onpointermove = null; select([]); picked = { gui: g }; commit(); };
+      };
+      return e;
+    }));
+  }
+  function addGui(shape) {
+    if (guis.length >= 100) return api.onNotice('A project can hold up to 100 UI objects.');
+    const g = { name: unique(NAMES[shape]), shape, color: shape === 'textbutton' ? '#3a5f9e' : '#33353b', x: 40, y: 40, w: shape === 'frame' ? 240 : 160, h: shape === 'frame' ? 140 : 44, text: shape === 'textbutton' ? 'Button' : 'Label' };
+    guis.push(g); select([]); picked = { gui: g }; commit();
   }
   // which of Workspace, ReplicatedStorage or ServerScriptService something is in, through any folders
   function root(key) { const seen = new Set(); let f; while ((f = folders.find(x => x.id === key)) && !seen.has(key)) { seen.add(key); key = f.in; } return ['replicated', 'server'].includes(key) ? key : 'workspace'; }
@@ -94,7 +116,7 @@ const Editor = (() => {
   }
   function select(list) {
     sel = (Array.isArray(list) ? list : [list]).filter(Boolean); picked = null;
-    outline(); attach(); api.onChange();
+    outline(); attach(); drawGui(); api.onChange();
   }
   const toggle = m => select(sel.includes(m) ? sel.filter(x => x !== m) : [...sel, m]);
   const bounds = list => list.reduce((box, m) => box.expandByObject(m), new THREE.Box3());
@@ -131,7 +153,7 @@ const Editor = (() => {
       m.position.clampScalar(-2000, 2000);
       if (m.scale.toArray().join() !== before) Parts.retile(m);
     });
-    outline();
+    outline(); drawGui();
     const now = snapshot();
     if (now !== history[history.length - 1]) { history.push(now); if (history.length > 100) history.shift(); }
     api.onChange();
@@ -148,11 +170,11 @@ const Editor = (() => {
     const hit = ray.intersectObjects(seen())[0];
     return hit && hit.distance < 90 ? hit.point : cam.position.clone().addScaledVector(ray.ray.direction, 24);
   }
-  const NAMES = { terrain: 'Terrain', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight',
+  const NAMES = { frame: 'Frame', textlabel: 'TextLabel', textbutton: 'TextButton', terrain: 'Terrain', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight',
     script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
   // names are how scripts find things, so keep new ones different
   function unique(base) {
-    const used = new Set([...parts.map(m => m.name), ...globals.map(g => g.name), ...folders.map(f => f.name), ...parts.flatMap(m => m.userData.scripts.map(s => s.name))]);
+    const used = new Set([...parts.map(m => m.name), ...globals.map(g => g.name), ...folders.map(f => f.name), ...guis.map(g => g.name), ...parts.flatMap(m => m.userData.scripts.map(s => s.name))]);
     let name = base;
     for (let i = 2; used.has(name); i++) name = base + i;
     return name;
@@ -207,6 +229,7 @@ const Editor = (() => {
     commit();
   }
   function remove() {
+    if (picked && picked.gui) { guis.splice(guis.indexOf(picked.gui), 1); picked = null; return commit(); }
     if (picked && picked.folder) { // what was inside moves up a level
       const f = picked.folder;
       [...folders, ...globals].forEach(x => { if (x.in === f.id) x.in = f.in; });
@@ -227,6 +250,14 @@ const Editor = (() => {
   }
   function change(key, value) {
     if (key === 'time') { night = value === 'night'; relight(); return commit(); }
+    if (picked && picked.gui) {
+      const g = picked.gui;
+      if (key === 'name') g.name = value.trim().slice(0, 40) || g.name;
+      else if (key === 'text') g.text = value.slice(0, 200);
+      else if (key === 'color') g.color = value;
+      else if (['x', 'y', 'w', 'h'].includes(key)) g[key] = Math.round(Math.max(key === 'w' || key === 'h' ? 1 : -2000, Math.min(2000, value)));
+      return commit();
+    }
     if (picked && picked.folder) { if (key === 'name') picked.folder.name = value.trim().slice(0, 40) || picked.folder.name; return commit(); }
     if (picked && picked.script) {
       if (key === 'name') picked.script.name = value.trim().slice(0, 40) || picked.script.name;
@@ -344,11 +375,13 @@ const Editor = (() => {
   }
 
   // What the Explorer's + button offers in each place
+  const GUI_LIST = ['frame', 'textlabel', 'textbutton'];
   const SHAPE_LIST = ['terrain', 'block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight'];
   const SCRIPT_LIST = ['script', 'localscript', 'modulescript'];
   const ALL = ['folder', ...SHAPE_LIST, ...SCRIPT_LIST];
   function insert(type, into) {
-    if (type === 'folder') addFolder(into);
+    if (GUI_LIST.includes(type)) addGui(type);
+    else if (type === 'folder') addFolder(into);
     else if (SCRIPT_LIST.includes(type)) addScript(type, into);
     else if (type === 'spawn' && root(into) !== 'workspace') add(type);
     else add(type, into);
@@ -373,10 +406,14 @@ const Editor = (() => {
     row('Lighting', 'lighting', 0, { selected: !!picked && !!picked.lighting, pick: () => { select([]); picked = { lighting: true }; api.onChange(); } });
     holder('ReplicatedStorage', 'replicated');
     holder('ServerScriptService', 'server');
+    row('StarterGui', 'root', 0, { add: [...GUI_LIST, 'localscript'], insert: type => insert(type, 'startergui') });
+    guis.forEach(g => row(g.name, g.shape, 1, { selected: !!picked && picked.gui === g, pick: () => { select([]); picked = { gui: g }; drawGui(); api.onChange(); } }));
+    globals.filter(g => g.in === 'startergui').forEach(g => script(null, g, 1));
     return rows;
   }
-  const PLACES = { workspace: 'Workspace', server: 'ServerScriptService', replicated: 'ReplicatedStorage' };
+  const PLACES = { startergui: 'StarterGui', workspace: 'Workspace', server: 'ServerScriptService', replicated: 'ReplicatedStorage' };
   function current() {
+    if (picked && picked.gui) return { ...picked.gui, kind: 'gui' };
     if (picked && picked.folder) return { kind: 'folder', name: picked.folder.name };
     if (picked && picked.lighting) return { kind: 'lighting', time: night ? 'night' : 'day' };
     if (picked) return { kind: 'script', name: picked.script.name, type: NAMES[picked.script.type], where: picked.owner ? picked.owner.name : PLACES[picked.script.in] || (folders.find(f => f.id === picked.script.in) || {}).name, script: picked.script };

@@ -118,6 +118,7 @@ function input(type, value, label, change) {
 const svg = (body, color) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="${color}" aria-hidden="true" style="vertical-align:-2px;margin-right:4px">${body}</svg>`;
 const page = color => svg('<path d="M3 1h7l3 3v11H3z"/><path d="M5 7h6M5 10h6" stroke="#17181b" stroke-width="1.4"/>', color);
 const ICONS = {
+  frame: svg('<path d="M2 3h12v10H2z" opacity=".7"/>', '#8fb8ff'), textlabel: svg('<path d="M3 3h10v3H9v7H7V6H3z"/>', '#e6e7ea'), textbutton: svg('<rect x="1" y="5" width="14" height="7" rx="3"/>', '#4da3ff'),
   terrain: svg('<path d="M0 14l5-9 3 5 2-3 6 7z"/>', '#6cc24a'),
   folder: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
   root: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
@@ -168,6 +169,8 @@ function panels() {
     ...(d.lights ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range')]
       : [el('span', '', 'Material'), cell(choose(d.mat, Parts.MATERIALS, 'Material', v => Editor.change('mat', v)))]));
   if (d.kind === 'lighting') return $('props').replaceChildren(el('span', '', 'Time of day'), cell(choose(d.time, ['day', 'night'], 'Time of day', v => Editor.change('time', v))));
+  if (d.kind === 'gui') return $('props').replaceChildren(...[['name', 'Name', 'text'], ['text', 'Text', 'text'], ['color', 'Color', 'color']].flatMap(([k, label, type]) =>
+    [el('span', '', label), cell(input(type, d[k], label, v => Editor.change(k, v)))]), ...number(d, 'x', 'X'), ...number(d, 'y', 'Y'), ...number(d, 'w', 'Width'), ...number(d, 'h', 'Height'));
   if (d.kind === 'folder') return $('props').replaceChildren(el('span', '', 'Name'), cell(input('text', d.name, 'Name', v => Editor.change('name', v))));
   const name = [el('span', '', 'Name'), cell(input('text', d.name, 'Name', v => Editor.change('name', v)))];
   if (d.kind === 'script') {
@@ -195,7 +198,7 @@ function panels() {
     el('span', '', 'Shape'), el('span', '', d.shape));
 }
 // The Explorer: click selects, Ctrl or Shift click selects more, double-click opens a script, + inserts
-const TYPES = { terrain: 'Terrain', folder: 'Folder', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
+const TYPES = { frame: 'Frame', textlabel: 'TextLabel', textbutton: 'TextButton', terrain: 'Terrain', folder: 'Folder', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
 let lastClick = { row: -1, at: 0 };
 $('tree').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -250,17 +253,37 @@ function paint() {
 }
 const scrollPaint = () => { $('paint').scrollTop = $('source').scrollTop; $('paint').scrollLeft = $('source').scrollLeft; };
 $('source').onscroll = scrollPaint;
-// keywords that finish the word being typed
+// suggestions at the cursor
+const AFTER = {
+  Vector3: 'new zero', Color3: 'new fromRGB', Instance: 'new', UDim2: 'new fromScale fromOffset', task: 'wait spawn delay', math: 'random floor ceil abs sin cos pi max min sqrt clamp', string: 'format sub len upper lower find', table: 'insert remove concat unpack sort find',
+  game: 'GetService Players Workspace ReplicatedStorage RunService', Players: 'LocalPlayer GetPlayers GetPlayerFromCharacter', RunService: 'Heartbeat'
+};
+const MEMBERS = 'Name Parent Position Size Rotation Color Material Transparency CanCollide Anchored Touched Connect Destroy Clone FindFirstChild WaitForChild GetChildren Health WalkSpeed JumpPower TakeDamage Character Humanoid LocalPlayer';
+let choice = 0;
 function hint() {
-  const s = $('source'), word = (s.value.slice(0, s.selectionStart).match(/[A-Za-z_]\w*$/) || [''])[0];
-  const found = word ? [...KEYWORDS, ...NAMES_KNOWN].filter(w => w !== word && w.toLowerCase().startsWith(word.toLowerCase())).slice(0, 8) : [];
-  $('hints').replaceChildren(...found.map(w => {
-    const b = el('button', '', w);
+  const s = $('source'), before = s.value.slice(0, s.selectionStart);
+  const [, owner, dot, word] = before.match(/(?:([A-Za-z_]\w*)([.:]))?([A-Za-z_]\w*)?$/).concat('').map(x => x || '');
+  const pool = dot ? (AFTER[owner] || MEMBERS).split(' ') : [...new Set([...KEYWORDS, ...NAMES_KNOWN, 'Instance', 'UDim2', 'TextLabel', 'TextButton', 'Frame', 'Text', 'BackgroundColor3', 'TextColor3', 'Activated', 'math', 'string', 'table', 'pairs', 'ipairs', 'tostring', ...(s.value.match(/[A-Za-z_]\w{2,}/g) || [])])];
+  const found = word || dot ? pool.filter(w => w !== word && w.toLowerCase().startsWith(word.toLowerCase())).slice(0, 8) : [];
+  choice = 0;
+  $('hints').replaceChildren(...found.map((w, i) => {
+    const b = el('button', i ? '' : 'on', w);
     b.onmousedown = e => e.preventDefault();
-    b.onclick = () => { s.setSelectionRange(s.selectionStart - word.length, s.selectionStart); document.execCommand('insertText', false, w); };
+    b.onclick = () => { s.setSelectionRange(s.selectionStart - word.length, s.selectionStart); document.execCommand('insertText', false, w); $('hints').hidden = true; };
     return b;
   }));
   $('hints').hidden = !found.length;
+  if (!found.length) return;
+  const lines = before.split('\n'), pen = document.createElement('canvas').getContext('2d');
+  pen.font = getComputedStyle(s).font;
+  $('hints').style.left = Math.max(0, Math.min(s.clientWidth - 190, 14 + pen.measureText(lines[lines.length - 1].replace(/\t/g, '  ')).width - s.scrollLeft)) + 'px';
+  const top = 10 + lines.length * 21 - s.scrollTop;
+  $('hints').style.top = (top + 180 > s.clientHeight ? Math.max(0, top - 24 - $('hints').offsetHeight) : top) + 'px';
+}
+function step(by) {
+  const all = $('hints').children;
+  all[choice].className = ''; choice = (choice + by + all.length) % all.length; all[choice].className = 'on';
+  all[choice].scrollIntoView({ block: 'nearest' });
 }
 function openCode(script) {
   editing = script; $('codeName').textContent = script.name; $('source').value = script.source; $('code').hidden = false; $('hints').hidden = true; paint(); check(); $('source').focus();
@@ -273,8 +296,12 @@ $('source').oninput = () => { editing.source = $('source').value; paint(); hint(
 $('source').onkeydown = e => {
   const s = e.target;
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); Editor.commit(); save(); }
+  else if (!$('hints').hidden && ['ArrowDown', 'ArrowUp', 'Escape', 'Enter', 'Tab'].includes(e.code)) {
+    e.preventDefault();
+    if (e.code === 'ArrowDown') step(1); else if (e.code === 'ArrowUp') step(-1); else if (e.code === 'Escape') $('hints').hidden = true; else $('hints').children[choice].click();
+  }
   else if (e.code === 'Escape') closeCode();
-  else if (e.code === 'Tab' && !e.shiftKey) { e.preventDefault(); if (!$('hints').hidden) return $('hints').firstChild.click(); document.execCommand('insertText', false, '  '); }
+  else if (e.code === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
   else if (e.code === 'Enter') { // keep the indent
     const line = s.value.slice(s.value.lastIndexOf('\n', s.selectionStart - 1) + 1, s.selectionStart);
     e.preventDefault(); document.execCommand('insertText', false, '\n' + line.match(/^\s*/)[0] + (/(\bthen|\bdo|\)|\{)\s*$/.test(line) && !/\bend\b/.test(line) && /(then|do|function.*\)|\{)\s*$/.test(line) ? '  ' : ''));
@@ -384,3 +411,4 @@ $('projectDlg').onclose = async () => {
   try { await api(`/api/projects/${current}/name`, 'PUT', { name }); projectName = name; $('title').textContent = name; }
   catch (e) { $('state').textContent = e.message; }
 };
+$('source').onclick = $('source').onblur = () => { $('hints').hidden = true; };
