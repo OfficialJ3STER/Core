@@ -371,6 +371,7 @@ async function toolbox() {
   } catch (e) { $('tbNote').textContent = e.message; }
 }
 $('tbSearch').oninput = () => { clearTimeout(tbTimer); tbTimer = setTimeout(toolbox, 300); };
+$('tbName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('tbUpload').click(); } };
 $('tbUpload').onclick = async () => {
   const name = $('tbName').value.trim(), parts = Editor.capture();
   if (!name || !parts.length) return $('tbNote').textContent = 'Select parts or a script, then type a name.';

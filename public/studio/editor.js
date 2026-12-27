@@ -6,7 +6,7 @@ const Editor = (() => {
   let guis = [], folders = [], speed = 24, steps = { move: 1, turn: 15 }, snapping = true, globals = [], night = false, picked = null; // picked: a script or the Lighting settings
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
-  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
+  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.id = d.id; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
   function free(m) {
     scene.remove(m);
     m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
@@ -20,7 +20,7 @@ const Editor = (() => {
       rot: round([m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg)), grid: u.grid,
       ...(u.mat !== 'plastic' && { mat: u.mat }),
       ...(Parts.isLight(u.shape) && { brightness: u.brightness, range: u.range, angle: u.angle }),
-      ...(u.in !== 'workspace' && { in: u.in }), ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
+      ...(u.id && { id: u.id }), ...(u.in !== 'workspace' && { in: u.in }), ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
       ...(u.scripts.length && { scripts: copy(u.scripts) }) };
   }
   // everything in the project, the way it's saved
@@ -73,23 +73,36 @@ const Editor = (() => {
     const g = { name: unique(NAMES[shape]), shape, color: shape === 'textbutton' ? '#3a5f9e' : '#33353b', x: 40, y: 40, w: shape === 'frame' ? 240 : 160, h: shape === 'frame' ? 140 : 44, text: shape === 'textbutton' ? 'Button' : 'Label' };
     guis.push(g); select([]); picked = { gui: g }; commit();
   }
-  // which of Workspace, ReplicatedStorage or ServerScriptService something is in, through any folders
-  function root(key) { const seen = new Set(); let f; while ((f = folders.find(x => x.id === key)) && !seen.has(key)) { seen.add(key); key = f.in; } return ['replicated', 'server'].includes(key) ? key : 'workspace'; }
+  // a folder or a part with something inside it, by id
+  const holderOf = key => folders.find(x => x.id === key) || (parts.find(m => m.userData.id === key) || {}).userData;
+  // which of Workspace, ReplicatedStorage or ServerScriptService something is in, through folders and parts
+  function root(key) { const seen = new Set(); let f; while ((f = holderOf(key)) && !seen.has(key)) { seen.add(key); key = f.in; } return ['replicated', 'server'].includes(key) ? key : 'workspace'; }
   const show = () => parts.forEach(m => { m.visible = root(m.userData.in) === 'workspace'; });
   const seen = () => parts.filter(m => m.visible);
+  // key: a service, a folder's id, or { part } to put it inside that part
   function move(item, key) {
-    if (item.folder) {
-      for (let k = key, f; (f = folders.find(x => x.id === k)); k = f.in) if (f === item.folder) return;
-      item.folder.in = key;
-    } else if (item.part) {
-      const list = sel.includes(item.part) ? sel : [item.part];
-      if (root(key) !== 'workspace' && list.some(m => m.userData.shape === 'spawn')) return api.onNotice('The SpawnPoint has to stay in Workspace.');
-      list.forEach(m => { m.userData.in = key; });
-    } else {
+    const onto = key.part;
+    if (onto) key = onto.userData.id || 'p' + Math.random().toString(36).slice(2, 10);
+    const list = item.part ? (sel.includes(item.part) ? sel : [item.part]) : [];
+    // nothing can go inside itself
+    const visited = new Set();
+    for (let k = onto ? onto.userData.in : key, f; k && !visited.has(k); k = f && f.in) {
+      visited.add(k); f = holderOf(k);
+      if (item.folder && f === item.folder || list.some(m => m.userData === f)) return;
+    }
+    if (onto && (list.includes(onto) || item.folder && onto.userData.in === item.folder.id)) return;
+    if (item.part && root(onto ? onto.userData.in : key) !== 'workspace' && list.some(m => m.userData.shape === 'spawn')) return api.onNotice('The SpawnPoint has to stay in Workspace.');
+    if (item.script) {
       const from = item.owner ? item.owner.userData.scripts : globals;
       from.splice(from.indexOf(item.script), 1);
-      delete item.script.in; globals.push(Object.assign(item.script, { in: key }));
+      delete item.script.in;
+      if (onto) onto.userData.scripts.push(item.script);
+      else globals.push(Object.assign(item.script, { in: key }));
       picked = null;
+    } else {
+      if (onto) onto.userData.id = key;
+      if (item.folder) item.folder.in = key;
+      else list.forEach(m => { m.userData.in = key; });
     }
     show(); commit();
   }
@@ -129,8 +142,18 @@ const Editor = (() => {
     bounds(sel).getCenter(pivot.position); pivot.rotation.set(0, 0, 0); pivot.scale.set(1, 1, 1); pivot.updateMatrixWorld(true);
     gizmo.attach(pivot);
   }
-  function grab() { if (gizmo.object === pivot) sel.forEach(m => pivot.attach(m)); }
+  let from = null;
+  function grab() {
+    if (gizmo.object === pivot) sel.forEach(m => pivot.attach(m));
+    from = { position: gizmo.object.position.clone(), scale: gizmo.object.scale.clone() };
+  }
   function dragged() {
+    // snapping steps from where the drag started, so parts that are off the grid don't jump
+    const key = mode === 'translate' ? 'position' : mode === 'scale' && gizmo.object !== pivot ? 'scale' : '';
+    if (snapping && from && key) {
+      const v = gizmo.object[key];
+      ['x', 'y', 'z'].forEach(a => { v[a] = from[key][a] + Math.round((v[a] - from[key][a]) / steps.move) * steps.move; });
+    }
     if (gizmo.object === pivot && mode === 'scale') {
       // a group keeps its shape, so it only resizes evenly
       const s = pivot.scale.toArray().reduce((a, b) => Math.abs(b - 1) > Math.abs(a - 1) ? b : a, 1);
@@ -222,7 +245,7 @@ const Editor = (() => {
     if (lights() + from.filter(m => Parts.isLight(m.userData.shape)).length > 16) return api.onNotice('A project can hold up to 16 lights.');
     const box = bounds(from), wide = Math.max(1, Math.round(box.max.x - box.min.x));
     select(from.map(m => {
-      const d = data(m); d.pos[0] += wide;
+      const d = data(m); d.pos[0] += wide; delete d.id;
       if (scriptCount() + (d.scripts || []).length > 60) delete d.scripts;
       return make(d);
     }));
@@ -245,7 +268,10 @@ const Editor = (() => {
     const gone = sel.filter(m => m.userData.shape !== 'spawn' || spawns-- > 1);
     if (gone.length < sel.length) api.onNotice('A game needs one SpawnPoint.');
     if (!gone.length) return;
-    gizmo.detach(); gone.forEach(m => { parts.splice(parts.indexOf(m), 1); free(m); });
+    gizmo.detach();
+    // whatever was inside a deleted part moves up a level
+    gone.forEach(({ userData: u }) => { if (u.id) [...folders, ...globals, ...parts.map(m => m.userData)].forEach(x => { if (x.in === u.id) x.in = u.in; }); });
+    gone.forEach(m => { parts.splice(parts.indexOf(m), 1); free(m); });
     api.onReload(); select([]); commit();
   }
   function change(key, value) {
@@ -280,7 +306,7 @@ const Editor = (() => {
   function setMode(m) { mode = m; attach(); api.onChange(); }
   function setSnap(on) {
     snapping = on;
-    gizmo.setTranslationSnap(on ? steps.move : null); gizmo.setRotationSnap(on ? THREE.MathUtils.degToRad(steps.turn) : null); gizmo.setScaleSnap(on ? steps.move : null);
+    gizmo.setTranslationSnap(null); gizmo.setRotationSnap(on ? THREE.MathUtils.degToRad(steps.turn) : null); gizmo.setScaleSnap(null);
   }
   function settings(o) { speed = o.speed; steps = { move: o.move, turn: o.turn }; if (gizmo) setSnap(snapping); }
   function home() { cam.position.set(18, 14, 24); yaw = .65; pitch = -.42; }
@@ -396,8 +422,9 @@ const Editor = (() => {
         inside(f.id, depth + 1);
       });
       parts.filter(m => m.userData.in === key).forEach(m => {
-        row(m.name, m.userData.shape, depth, { drag: { part: m }, selected: sel.includes(m), pick: () => select(m), toggle: () => toggle(m), add: SCRIPT_LIST, insert: type => addScript(type, m) });
+        row(m.name, m.userData.shape, depth, { drop: { part: m }, drag: { part: m }, selected: sel.includes(m), pick: () => select(m), toggle: () => toggle(m), add: SCRIPT_LIST, insert: type => addScript(type, m) });
         m.userData.scripts.forEach(x => script(m, x, depth + 1));
+        if (m.userData.id) inside(m.userData.id, depth + 1);
       });
       globals.filter(g => g.in === key).forEach(g => script(null, g, depth));
     };
@@ -426,7 +453,7 @@ const Editor = (() => {
   // Toolbox: what's selected, as a list that can be uploaded
   function capture() {
     if (picked && picked.script) { const x = picked.script; return [{ name: x.name, shape: x.type, source: x.source }]; }
-    return sel.filter(m => m.userData.shape !== 'spawn').map(m => ({ ...data(m), in: undefined }));
+    return sel.filter(m => m.userData.shape !== 'spawn').map(m => ({ ...data(m), in: undefined, id: undefined }));
   }
   // puts an uploaded item in front of the camera, keeping its layout
   function place(list) {
@@ -439,7 +466,7 @@ const Editor = (() => {
       const at = ahead(), mid = i => solid.reduce((n, d) => n + d.pos[i], 0) / solid.length;
       const low = Math.min(...solid.map(d => d.pos[1] - d.size[1] / 2));
       const shift = [Math.round(at.x - mid(0)), Math.round(at.y - low), Math.round(at.z - mid(2))];
-      select(solid.map(d => make({ ...d, name: unique(d.name), pos: d.pos.map((v, i) => v + shift[i]) })));
+      select(solid.map(d => make({ ...d, id: undefined, in: undefined, name: unique(d.name), pos: d.pos.map((v, i) => v + shift[i]) })));
     }
     commit();
   }

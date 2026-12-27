@@ -265,13 +265,44 @@ app.get('/api/shop', signedIn(async (req, res, me) => {
   const items = Object.fromEntries(Object.entries(ITEMS).map(([id, it]) => [id, lim[id]
     ? { ...it, price: lim[id].price, limited: true, stock: lim[id].stock, left: Math.max(0, lim[id].stock - lim[id].sold) }
     : it]).map(([id, it]) => [id, off.has(id) ? { ...it, offsale: true } : it]));
-  res.json({ items, owned: mine.map(r => r.item), serials: Object.fromEntries(mine.filter(r => r.serial).map(r => [r.item, r.serial])), daily: DAILY });
+  res.json({ items, bundles: ITEMS.BUNDLES, owned: mine.map(r => r.item), serials: Object.fromEntries(mine.filter(r => r.serial).map(r => [r.item, r.serial])), daily: DAILY });
 }));
 
 // Put an item on, or take a slot off (item = null)
 const equip = (db, id, slot, item) => slot === 'hat'
   ? db.query('UPDATE users SET hat=$2 WHERE id=$1', [id, item])
   : db.query('UPDATE users SET wear = CASE WHEN $3::text IS NULL THEN wear - $2::text ELSE wear || jsonb_build_object($2::text,$3::text) END WHERE id=$1', [id, slot, item]);
+
+// A bundle gives every piece you don't have yet, and you only pay for those
+app.post('/api/bundle/:id', signedIn(async (req, res, me) => {
+  if (!Object.hasOwn(ITEMS.BUNDLES, req.params.id)) return res.status(404).json({ error: 'Unknown bundle.' });
+  const bundle = ITEMS.BUNDLES[req.params.id];
+  const db = await pool.connect();
+  const fail = async error => { await db.query('ROLLBACK'); res.status(409).json({ error }); };
+  try {
+    await db.query('BEGIN');
+    const missing = [];
+    for (const item of bundle.items) {
+      const added = await db.query('INSERT INTO owned_items (user_id,item) VALUES ($1,$2) ON CONFLICT DO NOTHING', [me.id, item]);
+      if (added.rowCount) missing.push(item);
+    }
+    if (!missing.length) return await fail('You already own all of it.');
+    const blocked = await db.query('SELECT 1 FROM offsale_items WHERE item = ANY($1) UNION ALL SELECT 1 FROM limited_items WHERE item = ANY($1)', [missing]);
+    if (blocked.rowCount) return await fail('Part of this bundle is off sale or limited.');
+    const sum = list => list.reduce((n, id) => n + ITEMS[id].price, 0);
+    const price = Math.round(bundle.price * sum(missing) / sum(bundle.items));
+    if (price !== (req.body || {}).price) return await fail('The price changed. Check it and try again.');
+    const paid = await db.query('UPDATE users SET corium=corium-$2 WHERE id=$1 AND corium>=$2', [me.id, price]);
+    if (!paid.rowCount) return await fail("You don't have enough Corium.");
+    await db.query('COMMIT');
+    res.json(await fresh(me.id));
+  } catch (e) {
+    await db.query('ROLLBACK');
+    throw e;
+  } finally {
+    db.release();
+  }
+}));
 
 app.post('/api/shop/:item', signedIn(async (req, res, me) => {
   const { item } = req.params;
@@ -310,7 +341,7 @@ app.post('/api/shop/:item', signedIn(async (req, res, me) => {
 
 app.put('/api/wear', signedIn(async (req, res, me) => {
   const { slot, item = null } = req.body || {};
-  if (!['hat', 'face', 'shirt', 'pants', 'back'].includes(slot)) return res.status(400).json({ error: 'Unknown slot.' });
+  if (!['hat', 'face', 'shirt', 'pants', 'back', 'headpart', 'torsopart', 'armpart', 'legpart', 'gear', 'hair', 'neck'].includes(slot)) return res.status(400).json({ error: 'Unknown slot.' });
   if (item !== null && !(Object.hasOwn(ITEMS, item) && ITEMS[item].slot === slot && (await owned(me.id)).some(r => r.item === item)))
     return res.status(403).json({ error: "You don't own that." });
   await equip(pool, me.id, slot, item);
@@ -349,7 +380,7 @@ function cleanParts(list) {
   const out = [];
   for (const p of list) {
     if (!named(p)) return null;
-    const place = typeof p.in === 'string' && /^(workspace|replicated|server|startergui|f[a-z0-9]{1,10})$/.test(p.in);
+    const place = typeof p.in === 'string' && /^(workspace|replicated|server|startergui|[fp][a-z0-9]{1,10})$/.test(p.in);
     if (['frame', 'textlabel', 'textbutton'].includes(p.shape)) {
       if (out.filter(o => 'w' in o).length >= 100 || !/^#[0-9a-f]{6}$/i.test(p.color) || !num(p.x, -2000, 2000) || !num(p.y, -2000, 2000) || !num(p.w, 1, 2000) || !num(p.h, 1, 2000)) return null;
       out.push({ name: p.name, shape: p.shape, color: p.color, x: p.x, y: p.y, w: p.w, h: p.h, text: String(p.text || '').slice(0, 200) });
@@ -371,7 +402,7 @@ function cleanParts(list) {
     if (light && !(num(p.brightness, 0, 10) && num(p.range, 1, 120) && num(p.angle, 10, 160) && ++lights <= 16)) return null;
     if (p.scripts !== undefined && !(Array.isArray(p.scripts) && p.scripts.every(script))) return null;
     if (p.shape !== 'lighting' && ++parts > 1000) return null;
-    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(place && p.in !== 'workspace' && { in: p.in }), ...(p.collide === false && { collide: false }), ...(p.anchored === false && { anchored: false }),
+    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(/^p[a-z0-9]{1,10}$/.test(p.id) && { id: p.id }), ...(place && p.in !== 'workspace' && { in: p.in }), ...(p.collide === false && { collide: false }), ...(p.anchored === false && { anchored: false }),
       ...(p.mat && { mat: p.mat }), ...(light && { brightness: p.brightness, range: p.range, angle: p.angle }),
       ...(p.scripts && p.scripts.length && { scripts: p.scripts.map(s => ({ name: s.name, type: s.type, source: s.source })) }) });
   }

@@ -16,7 +16,10 @@ const Avatar = (() => {
     if (style === 'shades') {
       x.fillRect(38, 92, 80, 54); x.fillRect(138, 92, 80, 54); line([[10, 100], [246, 100]]);
       x.save(); x.strokeStyle = '#fff'; x.lineWidth = 8; line([[52, 132], [72, 108]]); line([[152, 132], [172, 108]]); x.restore();
-    } else { eye(80, shut); eye(176, shut || style === 'wink'); }
+    } else {
+      eye(80, shut); eye(176, shut || style === 'wink');
+      if (style === 'lashes') { x.lineWidth = 9; [[62, -1], [194, 1]].forEach(([a, s]) => { line([[a, 98], [a + s * 26, 82]]); line([[a + s * 2, 120], [a + s * 32, 112]]); }); x.lineWidth = 12; }
+    }
     if (style === 'surprised') { x.beginPath(); x.ellipse(128, 200, 22, 30, 0, 0, 7); x.fill(); }
     else if (style === 'cat') {
       line([[92, 190], [110, 208], [128, 190], [146, 208], [164, 190]]);
@@ -63,7 +66,11 @@ const Avatar = (() => {
   // Hats sit on top of the head (its top is at y = 4.12)
   function hat(name, add) {
     const cyl = (a, b, h, n = 24) => new THREE.CylinderGeometry(a, b, h, n);
-    if (name === 'beanie') {
+    if (name === 'pombeanie') {
+      add(cyl(.4, .55, .36), '#9a978f', 0, 4.14, 0);
+      add(cyl(.55, .55, .09), '#3a302c', 0, 4.02, 0);
+      [-1, 1].forEach(s => add(new THREE.SphereGeometry(.22, 14, 10), '#2b2b30', s * .46, 4.3, 0));
+    } else if (name === 'beanie') {
       add(cyl(.33, .48, .38), '#2f7d4f', 0, 4.12, 0);
       add(new THREE.SphereGeometry(.14, 12, 8), '#f4f5f5', 0, 4.42, 0);
     } else if (name === 'partyhat') {
@@ -127,6 +134,11 @@ const Avatar = (() => {
       shape(x, '#f4f5f5', [[82, 0], [174, 0], [128, 168]]);
       shape(x, '#c0392b', [[116, 14], [140, 14], [146, 120], [128, 146], [110, 120]]);
       [190, 222].forEach(y => fill(x, '#777d88', 122, y, 12, 12));
+    } },
+    knit: { color: '#a8a49a', draw: x => {
+      for (let y = 6; y < 256; y += 12) fill(x, '#00000012', 0, y, 256, 4);
+      fill(x, '#3a302c', 0, 70, 256, 34); [64, 108].forEach(y => fill(x, '#c2a878', 0, y, 256, 4));
+      fill(x, '#8b877e', 0, 232, 256, 24);
     } }
   };
   const PANTS = {
@@ -137,6 +149,10 @@ const Avatar = (() => {
     camo: { color: '#6b7a3f', draw: x => [[60, 50, '#3f4a22'], [190, 90, '#a59a6a'], [90, 150, '#a59a6a'], [200, 200, '#3f4a22'], [50, 225, '#3f4a22'], [170, 30, '#3f4a22']]
       .forEach(([a, b, col]) => { x.fillStyle = col; x.beginPath(); x.ellipse(a, b, 58, 26, a, 0, 7); x.fill(); }) },
     shorts: { color: null, draw: x => { fill(x, '#d9822b', 0, 0, 256, 120); fill(x, '#a85f18', 0, 104, 256, 16); } },
+    socks: { color: null, draw: x => {
+      fill(x, '#4b4652', 0, 0, 256, 66); [40, 120, 200].forEach(a => fill(x, '#ffffff22', a, 0, 12, 66));
+      fill(x, '#17171b', 0, 128, 256, 128); fill(x, '#ff9ec4', 0, 136, 256, 8);
+    } },
     tuxpants: { color: '#1b1d22', draw: x => { fill(x, '#555b66', 118, 0, 20, 256); fill(x, '#000', 0, 0, 256, 24); } }
   };
   // Stick a drawing on the front and back of a body block
@@ -225,6 +241,120 @@ const Avatar = (() => {
     }
   }
 
+  const HAIR = { bluehair: '#2f7fe0', pinkhair: '#f178b0' };
+  // long hair: a cap, a sheet down the back, two locks in front and a fringe
+  function hair(name, add) {
+    const col = HAIR[name];
+    if (!col) return;
+    add(new THREE.SphereGeometry(.52, 28, 14, 0, Math.PI * 2, 0, Math.PI * .4), col, 0, 3.77, -.02);
+    add(block(1.04, 1.45, .2, .12), col, 0, 3.35, -.43);
+    [-1, 1].forEach(s => {
+      add(block(.2, 1.3, .5, .09), col, s * .52, 3.45, -.12);
+      add(block(.17, .8, .14, .07), col, s * .47, 3.1, .34).rotation.z = s * .07;
+      add(block(.36, .15, .12, .05), col, s * .2, 4.01, .43).rotation.z = -s * .35;
+    });
+  }
+  // a small detail stuck on a body block, so it moves with it
+  function deco(on, geo, col, x, y, z) {
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: col, roughness: .55, flatShading: true }));
+    m.position.set(x, y, z); on.add(m); return m;
+  }
+  const cube = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  // a flaming jack-o'-lantern, carried in the left hand
+  function lantern(hand) {
+    const g = new THREE.Group();
+    [0, 1, 2, 3].forEach(i => {
+      const lobe = deco(g, new THREE.SphereGeometry(.4, 18, 14), i % 2 ? '#e8761c' : '#f28a24', 0, 0, 0);
+      lobe.scale.set(.72, 1, 1.12); lobe.rotation.y = i * Math.PI / 4; lobe.material.flatShading = false;
+    });
+    deco(g, new THREE.CylinderGeometry(.05, .08, .16, 8), '#4d6b2a', 0, .45, 0);
+    const glow = pts => {
+      const s = new THREE.Shape(); pts.forEach(([x, y], n) => n ? s.lineTo(x, y) : s.moveTo(x, y));
+      const m = new THREE.Mesh(new THREE.ShapeGeometry(s), new THREE.MeshBasicMaterial({ color: '#ffe95c', side: THREE.DoubleSide }));
+      m.position.z = .455; g.add(m);
+    };
+    glow([[-.25, .06], [-.07, .06], [-.15, .21]]); glow([[.07, .06], [.25, .06], [.15, .21]]);
+    glow([[-.27, -.07], [-.13, -.13], [-.06, -.07], [.02, -.14], [.1, -.07], [.27, -.08], [.14, -.24], [-.12, -.24]]);
+    const flames = [['#ff5a14', .24, .7, 0], ['#ffa51f', .17, .55, .04], ['#ffe95c', .09, .35, .08]].map(([col, r, h, z]) => {
+      const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 9), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: .85, depthWrite: false }));
+      m.position.set(0, .4 + h / 2, z); g.add(m); return m;
+    });
+    g.position.set(0, -.62, .55); hand.add(g);
+    return { g, flicker: t => flames.forEach((f, i) => { f.scale.set(1, 1 + Math.sin(t * 11 + i * 2) * .16, 1); f.rotation.z = Math.sin(t * 7 + i) * .12; }) };
+  }
+
+  // Rounded body parts: stacked oval rings, each [height, half width, half depth, forward].
+  // Passing from/span keeps only the front or back half, with flat UVs for clothes to print on.
+  function loft(rings, from = -Math.PI, span = Math.PI * 2, swell = 0) {
+    const around = 28, pos = [], uv = [], index = [];
+    const wide = Math.max(...rings.map(r => r[1])) + swell, low = rings[0][0], tall = rings[rings.length - 1][0] - low;
+    rings.forEach(([y, rx, rz, f = 0]) => {
+      for (let i = 0; i <= around; i++) {
+        const a = from + span * i / around, x = Math.sin(a) * (rx && rx + swell), z = f + Math.cos(a) * (rz && rz + swell);
+        const u = .5 + x / (wide * 2);
+        pos.push(x, y, z); uv.push(Math.cos(from + span / 2) < -.5 ? 1 - u : u, (y - low) / tall);
+      }
+    });
+    for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < around; i++) {
+      const p = j * (around + 1) + i, q = p + around + 1;
+      index.push(p, p + 1, q, p + 1, q + 1, q);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setIndex(index);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    return geo;
+  }
+  // Body types. half: how wide the part is at the joint. A part with no rings is the classic block.
+  const BODIES = {
+    torso: {
+      block: { half: .79, front: .395 },
+      slim: { half: .6, front: .34, rings: [[-.8, 0, 0], [-.79, .5, .28], [-.6, .6, .35], [-.4, .55, .33], [-.1, .42, .27], [.2, .47, .31], [.45, .56, .34], [.65, .59, .3], [.77, .42, .23], [.8, 0, 0]] },
+      rider: { half: .78, front: .42, rings: [[-.8, 0, 0], [-.79, .54, .3], [-.5, .56, .34], [-.15, .55, .34], [.2, .68, .41], [.5, .8, .42], [.68, .77, .36], [.78, .52, .26], [.8, 0, 0]] }
+    },
+    arm: {
+      block: { half: .385 },
+      slim: { half: .2, rings: [[-.8, 0, 0], [-.77, .12, .12], [-.66, .17, .15], [-.52, .11, .11], [-.2, .15, .15], [0, .14, .14], [.3, .17, .17], [.6, .21, .22], [.74, .18, .19], [.8, 0, 0]] },
+      rider: { half: .3, rings: [[-.8, 0, 0], [-.76, .17, .18], [-.6, .23, .24], [-.45, .18, .19], [-.15, .26, .27], [0, .21, .22], [.3, .27, .28], [.55, .31, .32], [.72, .28, .29], [.8, 0, 0]] }
+    },
+    leg: {
+      block: { x: .395 },
+      slim: { x: .29, rings: [[-.82, 0, 0], [-.81, .17, .27, .08], [-.68, .14, .2, .04], [-.55, .12, .12], [-.3, .19, .2], [-.05, .15, .16], [.1, .17, .18], [.45, .24, .26], [.68, .28, .3], [.82, .2, .24]] },
+      rider: { x: .37, rings: [[-.82, 0, 0], [-.81, .26, .39, .09], [-.6, .24, .34, .06], [-.45, .23, .24], [-.2, .3, .31], [0, .23, .25], [.1, .25, .27], [.45, .32, .34], [.7, .34, .36], [.82, .27, .3]] }
+    }
+  };
+  // the oval of a part at a height, for things worn around it
+  function at(rings, y) {
+    const i = Math.max(1, rings.findIndex(r => r[0] >= y)), a = rings[i - 1], b = rings[i], t = (y - a[0]) / (b[0] - a[0]);
+    return [1, 2, 3].map(n => (a[n] || 0) + ((b[n] || 0) - (a[n] || 0)) * t);
+  }
+  // a sleeve, cuff or belt: the same shape as the part between two heights, a little bigger
+  const band = (rings, low, high, swell) => loft([low, ...rings.map(r => r[0]).filter(y => y > low && y < high), high].map(y => [y, ...at(rings, y)]), -Math.PI, Math.PI * 2, swell);
+
+  // drifting sparkles around the angel wings
+  function sparkles(g) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), glow = x.createRadialGradient(32, 32, 2, 32, 32, 30);
+    glow.addColorStop(0, '#ffffff'); glow.addColorStop(.3, '#ffe58a'); glow.addColorStop(1, 'rgba(255,190,60,0)');
+    x.fillStyle = glow;
+    x.beginPath(); [[32, 0], [38, 26], [64, 32], [38, 38], [32, 64], [26, 38], [0, 32], [26, 26]].forEach(([a, b]) => x.lineTo(a, b)); x.fill();
+    const map = new THREE.CanvasTexture(c);
+    const bits = Array.from({ length: 44 }, (_, i) => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false }));
+      const side = i % 2 ? 1 : -1, out = (i * .618) % 1;
+      s.userData = { x: side * (.55 + out * 2), y: 1.9 + ((i * .377) % 1) * 1.9 + out * .5, z: -.65 - out * .55 + (i % 3 - 1) * .2, at: (i * .7548) % 1, size: .15 + ((i * .43) % 1) * .2 };
+      g.add(s); return s;
+    });
+    const move = t => bits.forEach(s => {
+      const u = s.userData, life = (t * .45 + u.at) % 1, shine = Math.sin(life * Math.PI);
+      s.position.set(u.x + Math.sin(t * 1.7 + u.at * 9) * .08, u.y - life * .8, u.z);
+      s.material.opacity = shine; s.scale.setScalar(u.size * (.5 + shine));
+    });
+    move(0);
+    return move;
+  }
+
   function build(look) {
     const c = full(look), g = new THREE.Group(), extras = [];
     const mat = col => new THREE.MeshStandardMaterial({ color: col, roughness: .65, flatShading: true });
@@ -245,57 +375,119 @@ const Avatar = (() => {
     face.position.set(0, 3.65, 0); g.add(face);
     const head = [g.children[0], face], arms = [[], []], legs = [];
     const before = g.children.length;
-    hat(c.hat, add);
+    const headless = c.headpart === 'headless';
+    if (headless) head.forEach(m => { m.visible = false; });
+    else { hair(c.hair, add); hat(c.hat, add); }
     head.push(...g.children.slice(before));
     // body: square torso, with arms and legs half its width
     const start = g.children.length;
     const top = SHIRTS[c.shirt], bottom = PANTS[c.pants];
     if (top) c.torso = c.arms = top.color;
-    if (bottom) c.legs = bottom.color || c.head;
+    const rider = key => c[key] === 'rider' + key.replace('part', '');
+    const slim = key => c[key] === 'slim' + key.replace('part', '');
+    if (rider('torsopart')) c.torso = '#23252e';
+    if (rider('armpart')) c.arms = '#2d303a';
+    if (rider('legpart')) c.legs = '#1c1e25';
+    // shorts and socks leave skin showing, in the leg colour
+    if (bottom && bottom.color) c.legs = bottom.color;
     backItem(c.back, add);
     extras.push(...g.children.slice(start));
-    const torso = add(block(1.58, 1.59, .79, .02), c.torso, 0, 2.405, 0);
+    const type = key => rider(key) ? 'rider' : slim(key) ? 'slim' : 'block';
+    const T = BODIES.torso[type('torsopart')], A = BODIES.arm[type('armpart')], L = BODIES.leg[type('legpart')];
+    const smooth = m => { m.material.flatShading = false; m.material.side = THREE.DoubleSide; return m; };
+    const part = (shape, tall, col, x, y) => shape.rings ? smooth(add(loft(shape.rings), col, x, y, 0))
+      : add(block(shape.half ? shape.half * 2 - .001 : .775, tall, .79, .02), col, x, y, 0);
+    // clothes go on the front and back: flat on a block, wrapped round a shaped part
+    const wear = (m, shape, w, h, item, name) => {
+      if (!shape.rings) return print(m, w, h, item, name);
+      [false, true].forEach(back => {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+        item.draw(cv.getContext('2d'), name, back);
+        m.add(new THREE.Mesh(loft(shape.rings, back ? Math.PI / 2 : -Math.PI / 2, Math.PI, .006),
+          new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, roughness: .65 })));
+      });
+    };
+    const shoulder = T.half + .05;
+    const torso = part(T, 1.59, c.torso, 0, 2.405);
     [-1, 1].forEach((s, side) => {
-      arms[side] = [add(block(.77, 1.59, .79, .02), c.arms, s * 1.225, 2.405, 0)];
+      arms[side] = [part(A, 1.59, c.arms, s * (T.half + A.half + (A.rings ? -.035 : .05)), 2.405)];
       // legs run slightly up into the torso so breathing never opens a gap
-      legs[side] = add(block(.775, 1.635, .79, .02), c.legs, s * .395, .8175, 0);
+      legs[side] = part(L, 1.635, c.legs, s * L.x, .8175);
     });
-    if (top) { print(torso, 1.56, 1.57, top, 'torso'); arms.forEach(([m]) => print(m, .75, 1.57, top, 'arm')); }
-    if (bottom) legs.forEach(m => print(m, .755, 1.615, bottom, 'leg'));
+    if (top) { wear(torso, T, 1.56, 1.57, top, 'torso'); arms.forEach(([m]) => wear(m, A, .75, 1.57, top, 'arm')); }
+    if (bottom) legs.forEach(m => wear(m, L, .755, 1.615, bottom, 'leg'));
+    if (rider('torsopart')) {
+      const R = T.rings;
+      smooth(deco(torso, band(R, -.66, -.46, .025), '#4a2c17', 0, 0, 0));
+      deco(torso, cube(.24, .22, .06), '#c9ccd3', 0, -.56, at(R, -.56)[1] + .05);
+      const sash = new THREE.CatmullRomCurve3([[-.45, .66], [-.15, .25], [.12, -.1], [.36, -.46]].map(([px, py]) => {
+        const [rx, rz] = at(R, py); return new THREE.Vector3(px, py, rz * Math.sqrt(Math.max(.1, 1 - (px / rx) ** 2)) + .02);
+      }));
+      deco(torso, new THREE.TubeGeometry(sash, 24, .06, 8), '#8f1d2c', 0, 0, 0);
+      // a tall flared collar around the empty neck
+      smooth(deco(torso, new THREE.CylinderGeometry(.48, .32, .34, 24, 1, true, Math.PI * .3, Math.PI * 1.4), '#8f1d2c', 0, .9, -.02));
+      deco(torso, new THREE.CylinderGeometry(.24, .28, .12, 20), '#0d0e12', 0, .82, 0);
+    }
+    if (rider('armpart')) arms.forEach(([m]) => {
+      const dome = smooth(deco(m, new THREE.SphereGeometry(.4, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), '#555a66', 0, .48, 0));
+      dome.scale.set(1, .85, 1);
+      smooth(deco(m, band(A.rings, -.74, -.36, .045), '#14151a', 0, 0, 0));
+      smooth(deco(m, band(A.rings, -.38, -.31, .065), '#c9ccd3', 0, 0, 0));
+    });
+    if (rider('legpart')) legs.forEach(m => {
+      smooth(deco(m, band(L.rings, -.81, -.2, .03), '#101116', 0, 0, 0));
+      smooth(deco(m, band(L.rings, -.22, -.12, .06), '#555a66', 0, 0, 0));
+    });
+    if (c.neck === 'earbuds') {
+      const back = T.front - .395; // sit on the chest of any body type
+      const curve = pts => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p))), 24, .022, 6);
+      [-1, 1].forEach(s => deco(torso, curve([[s * .24, .82, .36], [s * .13, .45, .44], [0, .05, .45]]), '#ff9ec4', 0, 0, back));
+      deco(torso, curve([[0, .05, .45], [.08, -.4, .46], [.34, -.42, .47]]), '#ff9ec4', 0, 0, back);
+      deco(torso, block(.3, .44, .08, .04), '#ff9ec4', .42, -.3, .46 + back); deco(torso, cube(.2, .15, .02), '#1d2222', .42, -.21, .51 + back);
+    }
+    const held = c.gear === 'pumpkin' ? lantern(arms[1][0]) : null;
+    if (held) held.g.rotation.x = 1.35; // stays upright while the arm is held out
+    const shine = c.back === 'wings' ? sparkles(g) : null;
     const chest = [torso, ...extras];
     const moving = [...head, ...chest, ...arms.flat(), ...legs];
     moving.forEach(m => { m.userData.rest = { p: m.position.clone(), z: m.rotation.z }; });
+    const swing = (m, pivot, a) => {
+      const dy = m.userData.rest.p.y - pivot;
+      m.position.y = pivot + dy * Math.cos(a);
+      m.position.z = dy * Math.sin(a);
+      m.rotation.x = a;
+    };
+    const carry = () => arms[1].forEach(m => swing(m, 3, -1.35));
+    if (held) { carry(); held.flicker(0); }
     // Idle pose at t seconds: breathe, sway the arms, blink. Legs stay planted.
     g.userData.idle = t => {
       const breath = Math.sin(t * 2.2);
       chest.forEach(m => { m.position.y = m.userData.rest.p.y + breath * .025; });
       head.forEach(m => { m.position.y = m.userData.rest.p.y + breath * .045; });
       arms.forEach((parts, side) => {
-        const s = side ? 1 : -1, swing = (breath + 1) * .025;
+        if (held && side) { held.flicker(t); return carry(); }
+        const s = side ? 1 : -1, sway = (breath + 1) * .025;
         // turn each arm around its shoulder, where it meets the torso
         parts.forEach(m => {
-          const { p, z } = m.userData.rest, dx = p.x - s * .84, dy = p.y - 3, a = s * swing;
-          m.position.x = s * .84 + dx * Math.cos(a) - dy * Math.sin(a);
+          const { p, z } = m.userData.rest, dx = p.x - s * shoulder, dy = p.y - 3, a = s * sway;
+          m.position.x = s * shoulder + dx * Math.cos(a) - dy * Math.sin(a);
           m.position.y = 3 + dx * Math.sin(a) + dy * Math.cos(a) + breath * .025;
           m.rotation.z = z + a;
         });
       });
       g.userData.blink(t % 3.6 > 3.45);
+      if (shine) shine(t);
     };
     // Running pose for games: swing limbs at the hips and shoulders, or lift the arms mid-jump
     g.userData.walk = (phase, amount, air) => {
       moving.forEach(m => { const { p, z } = m.userData.rest; m.position.copy(p); m.rotation.set(0, 0, z); });
-      const swing = (m, pivot, a) => {
-        const dy = m.userData.rest.p.y - pivot;
-        m.position.y = pivot + dy * Math.cos(a);
-        m.position.z = dy * Math.sin(a);
-        m.rotation.x = a;
-      };
       [-1, 1].forEach((s, side) => {
         const a = air ? s * .45 : Math.sin(phase) * .7 * amount * s;
         swing(legs[side], 1.6, a);
-        arms[side].forEach(m => swing(m, 3, air ? -2.6 : -a));
+        if (!(held && side)) arms[side].forEach(m => swing(m, 3, air ? -2.6 : -a));
       });
+      if (held) { carry(); held.flicker(phase / 11); }
+      if (shine) shine(phase / 11);
     };
     // Sword fighting: the right hand, and a swing around its shoulder
     g.userData.hand = arms[0][0];
@@ -317,7 +509,7 @@ const Avatar = (() => {
     const cam = new THREE.PerspectiveCamera(30, aspect, .1, 100);
     cam.position.set(0, 2.6, 9.8); cam.lookAt(0, 2.05, 0); return cam;
   }
-  const dispose = m => m.userData.shut.dispose() || m.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+  const dispose = m => m.userData.shut.dispose() || m.traverse(o => { if (o.isSprite) { o.material.map.dispose(); o.material.dispose(); } if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
 
   // Small still headshot, used in friend lists. One shared renderer.
   let shot; const cache = new Map();

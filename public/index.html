@@ -269,7 +269,7 @@ header nav a{color:inherit;text-decoration:none}
 <div id="avatarView" hidden>
 <h1>Avatar</h1>
 <div class="studio"><canvas id="model" width="300" height="380" tabindex="0" role="img" aria-label="Your 3D avatar. Drag or use arrow keys to turn it."></canvas>
-<div><p>Drag your avatar to turn it.</p><div id="parts"></div><button class="btn" id="saveLook">Save avatar</button><p><small>Shirts cover your body and arm colors.</small></p></div></div>
+<div><p>Drag your avatar to turn it.</p><div id="parts"></div><button class="btn" id="saveLook">Save avatar</button><p><small>Shirts and armor cover your body colors. Wear any pieces together from Your items.</small></p></div></div>
 <div class="head"><h2>Your items</h2><button data-v="shop">Get more ▸</button></div><div id="wardrobe"></div>
 </div>
 <div id="settingsView" hidden>
@@ -409,7 +409,7 @@ async function openProfile(name){
     $('pValue').textContent=`Currently wearing · Total value ◆ ${total.toLocaleString()}`;
     $('pWearing').replaceChildren(...(p.wearing.length?p.wearing.map(it=>{
       const card=el('div','card'),img=el('img','pic');img.alt='';
-      img.src=Avatar.picture({[it.slot]:it.id},it.slot==='shirt'||it.slot==='pants'?'front':it.slot==='back'?'back':undefined);
+      img.src=Avatar.picture({[it.slot]:it.id},shot(it.slot));
       card.append(img,el('b','',it.name),el('span','',`◆ ${it.price.toLocaleString()}`));
       if(it.limited)card.append(el('span','lim',it.serial?`LIMITED #${it.serial}`:'LIMITED'));
       return card}):[el('p','empty','Not wearing any items.')]));
@@ -460,7 +460,8 @@ async function loadPlayers(){
       return row}));
   }catch(e){$('status').textContent=e.message}
 }
-const SLOTS={hat:"Hats",face:"Faces",shirt:"Shirts",pants:"Pants",back:"Back"};
+const SLOTS={headpart:"Heads",torsopart:"Torsos",armpart:"Arms",legpart:"Legs",hair:"Hair",hat:"Hats",face:"Faces",neck:"Neck",shirt:"Shirts",pants:"Pants",back:"Back",gear:"Gear"};
+const shot=slot=>['hat','face','hair'].includes(slot)?undefined:slot==='back'?'back':'front';
 let shop=null,tab="hat";
 async function openShop(keepView){
   try{shop=await api('/api/shop');applyMe(await api('/api/me'));if(!keepView){loadShop();loadWardrobe()}}catch(e){$('status').textContent=e.message}
@@ -474,7 +475,7 @@ function loadWardrobe(){
     const grid=el('div','shelf');
     grid.append(...mine.map(([id,it])=>{
       const card=el('div','card'),img=el('img','pic');img.alt="";
-      img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[slot]:id},slot==='shirt'||slot==='pants'?'front':slot==='back'?'back':undefined);
+      img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[slot]:id},shot(slot));
       const on=wearing(slot)===id,b=el('button','btn',on?"Take off":"Wear");
       b.onclick=async()=>{
         b.disabled=true;const colors={...draft};
@@ -497,11 +498,12 @@ function loadShop(){
   const ready=Date.now()>=me.nextDaily;
   $('daily').disabled=!ready;
   $('dailyText').textContent=ready?`Your daily ${shop.daily} Corium is ready.`:`Next daily reward: ${new Date(me.nextDaily).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'})}`;
-  $('tabs').replaceChildren(...Object.entries(SLOTS).map(([slot,label])=>{
+  $('tabs').replaceChildren(...Object.entries({bundle:"Bundles",...SLOTS}).map(([slot,label])=>{
     const b=el('button','btn',label);b.setAttribute('aria-pressed',slot===tab);b.onclick=()=>{tab=slot;loadShop()};return b}));
+  if(tab==='bundle')return $('items').replaceChildren(...Object.entries(shop.bundles).map(bundleCard));
   $('items').replaceChildren(...Object.entries(shop.items).filter(([,it])=>it.slot===tab).map(([id,it])=>{
     const card=el('div','card'),img=el('img','pic');img.alt="";
-    img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[it.slot]:id},it.slot==='shirt'||it.slot==='pants'?'front':it.slot==='back'?'back':undefined);
+    img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[it.slot]:id},shot(it.slot));
     const mine=shop.owned.includes(id),on=wearing(it.slot)===id,off=it.offsale&&!mine,out=off||(it.limited&&!it.left&&!mine);
     const info=mine?(shop.serials[id]?`Owned · #${shop.serials[id]}`:"Owned"):off?"Off sale":`◆ ${it.price.toLocaleString()} Corium`;
     const b=el('button','btn',on?"Take off":mine?"Wear":off?"Off sale":out?"Sold out":"Buy");b.disabled=out;
@@ -514,6 +516,22 @@ function loadShop(){
     card.append(img,el('b','',it.name),el('span','',info));
     if(it.limited)card.append(el('span','lim',`LIMITED · ${it.left} of ${it.stock} left`));
     card.append(b);return card}));
+}
+function bundleCard([id,set]){
+  const card=el('div','card'),img=el('img','pic');img.alt="";
+  img.src=Avatar.picture({...me.look,...Object.fromEntries(set.items.map(i=>[shop.items[i].slot,i]))},'front');
+  const missing=set.items.filter(i=>!shop.owned.includes(i));
+  const sum=list=>list.reduce((n,i)=>n+shop.items[i].price,0),price=Math.round(set.price*sum(missing)/sum(set.items));
+  const off=missing.some(i=>shop.items[i].offsale||shop.items[i].limited);
+  const b=el('button','btn',!missing.length?"Wear all":off?"Off sale":"Buy bundle");b.disabled=!!missing.length&&off;
+  b.onclick=async()=>{
+    b.disabled=true;
+    if(missing.length){const d=await save('/api/bundle/'+id,'POST',{price},`You got the ${set.name} bundle. Mix the pieces in Avatar.`);if(d)applyMe(d)}
+    else for(const i of set.items){const d=await save('/api/wear','PUT',{slot:shop.items[i].slot,item:i},`Wearing ${set.name}.`);if(!d)break;applyMe(d)}
+    openShop();
+  };
+  card.append(img,el('b','',set.name),el('span','',missing.length?`◆ ${price.toLocaleString()} Corium`:"Owned"),el('small','',set.items.map(i=>shop.items[i].name).join(', ')),b);
+  return card;
 }
 async function loadItems(){
   try{

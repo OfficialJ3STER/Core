@@ -26,7 +26,7 @@ const Obby = (() => {
   function customLevel() {
     solids = []; hazards = []; movers = []; spinners = []; checks = []; built = []; touching = new Set();
     let spawn = new THREE.Vector3(0, 2, 0), lowest = 0;
-    const inWorkspace = key => { for (let i = 0, f; i < 101 && (f = level3.parts.find(x => x.shape === 'folder' && x.id === key)); i++) key = f.in; return !key || key === 'workspace'; };
+    const inWorkspace = key => { for (let i = 0, f; i < 101 && (f = level3.parts.find(x => x.id === key)); i++) key = f.in; return !key || key === 'workspace'; };
     for (const d of level3.parts) {
       if (d.size && !inWorkspace(d.in)) continue;
       if (!d.size || d.shape === 'lighting' || /script$/.test(d.shape)) continue;
@@ -362,7 +362,7 @@ const Obby = (() => {
     m.updateMatrixWorld(true);
     const [head, face] = m.children;
     m.children.forEach(part => {
-      if (!part.isMesh || part === face) return;
+      if (!part.isMesh || !part.visible || part === face) return;
       const bit = part.clone(part !== head);
       if (part === head) { const f = face.clone(); f.position.sub(head.position); bit.add(f); }
       part.matrixWorld.decompose(bit.position, bit.quaternion, bit.scale);
@@ -579,7 +579,7 @@ const Obby = (() => {
   }
   function addOther({ id, name, look, verified }) {
     removeOther(id);
-    const m = Avatar.build(look); m.scale.setScalar(SCALE); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
+    const m = Avatar.build({ ...look, gear: null }); m.scale.setScalar(SCALE); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
     giveTools(m);
     Light.mark(m);
     const o = { kills: 0, hp: 100, swungAt: -9 };
@@ -798,7 +798,7 @@ const Obby = (() => {
     cam.far = custom() ? 1200 : 200;
     held = 0; hotbar();
     if (custom()) customLevel(); else if (arena()) arenaLevel(); else level();
-    model = Avatar.build(look); model.scale.setScalar(SCALE); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
+    model = Avatar.build({ ...look, gear: null }); model.scale.setScalar(SCALE); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
     Light.mark(scene);
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); tab('people'); showMenu(false); restart();
