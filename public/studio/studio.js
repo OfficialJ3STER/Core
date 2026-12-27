@@ -55,6 +55,7 @@ async function openProject(p) {
   try { project = await api('/api/projects/' + p.id); }
   catch (e) { tab = 'mine'; await showHome(); $('homeErr').textContent = e.message; return; }
   current = project.id; leaving = false; $('back').textContent = '◂ Projects';
+  $('code').hidden = true; editing = null; $('output').replaceChildren();
   screen('editor'); $('title').textContent = project.name;
   try { Editor.open(project); } catch (e) { tab = 'mine'; await showHome(); $('homeErr').textContent = "This computer can't run the 3D editor."; return; }
   $('unpublish').hidden = !project.published;
@@ -79,6 +80,7 @@ async function publish() {
   finally { $('publish').disabled = false; }
 }
 function test() {
+  closeCode(); $('output').replaceChildren();
   // the game page reads this from us, so unsaved changes can be tested too
   window.testLevel = { name: $('title').textContent, parts: Editor.parts(), test: true };
   Editor.testing = true;
@@ -87,7 +89,16 @@ function test() {
 function endTest() {
   Editor.testing = false; $('testFrame').hidden = true; $('testFrame').src = 'about:blank'; $('canvas').focus();
 }
-addEventListener('message', e => { if (e.origin === location.origin && e.data === 'test-done') endTest(); });
+addEventListener('message', e => {
+  if (e.origin !== location.origin) return;
+  if (e.data === 'test-done') endTest();
+  else if (e.data && e.data.output) print(e.data.output, e.data.text);
+});
+function print(kind, text) {
+  const out = $('output'); out.append(el('div', kind, text));
+  while (out.children.length > 200) out.firstChild.remove();
+  out.scrollTop = out.scrollHeight;
+}
 $('publish').onclick = publish;
 $('test').onclick = test;
 $('unpublish').onclick = async () => {
@@ -101,16 +112,47 @@ function input(type, value, label, change) {
   i.onchange = () => change(i.value);
   return i;
 }
+const ICONS = { root: '▾', block: '◼', ball: '●', cylinder: '▮', wedge: '◢', spawn: '⬢', pointlight: '💡', spotlight: '🔦', script: '📜', localscript: '📘', modulescript: '📦', lighting: '☀️' };
+const cell = node => { const s = el('span'); s.append(node); return s; };
+function choose(value, options, label, change) {
+  const s = el('select'); s.setAttribute('aria-label', label);
+  s.append(...options.map(o => { const e = el('option', '', o[0].toUpperCase() + o.slice(1)); e.value = o; return e; }));
+  s.value = value; s.onchange = () => change(s.value);
+  return s;
+}
+function number(d, key, label) {
+  return [el('span', '', label), cell(input('number', d[key], label, x => Number.isFinite(Number(x)) && x !== '' ? Editor.change(key, Number(x)) : panels()))];
+}
+let shown = '';
 function panels() {
-  $('tree').replaceChildren(el('button', 'root', '▾ Workspace'), ...Editor.list().map((p, i) => {
-    const b = el('button', '', '▫ ' + p.name);
-    b.setAttribute('aria-pressed', p.selected); b.onclick = () => Editor.select(i);
-    return b;
-  }));
+  const rows = Editor.tree(), sig = JSON.stringify(rows);
+  // only rebuild the Explorer when it changed, so double-clicking a row works
+  if (sig !== shown) {
+    shown = sig;
+    closeMenu();
+    $('tree').replaceChildren(...rows.map((r, i) => {
+      const line = el('div', 'row'), name = el('button', 'name', `${ICONS[r.kind]} ${r.name}`);
+      line.dataset.row = i; line.setAttribute('aria-selected', !!r.selected);
+      name.style.paddingLeft = 10 + r.depth * 16 + 'px'; name.setAttribute('aria-pressed', !!r.selected);
+      line.append(name);
+      if (r.add) { const plus = el('button', 'plus', '+'); plus.title = 'Insert into ' + r.name; plus.setAttribute('aria-label', plus.title); line.append(plus); }
+      return line;
+    }));
+  }
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === Editor.mode()));
   $('state').textContent = Editor.dirty() ? '● Unsaved changes' : 'Saved';
   const d = Editor.selected();
-  if (!d) return $('props').replaceChildren(el('span', '', 'Nothing'), el('span', '', 'Select a part'));
+  if (!d) return $('props').replaceChildren(el('span', '', 'Nothing'), el('span', '', 'Select something'));
+  if (d.kind === 'many') return $('props').replaceChildren(el('span', '', 'Selected'), el('span', '', `${d.count} parts`),
+    el('span', '', 'Color'), cell(input('color', d.color, 'Color', v => Editor.change('color', v))),
+    ...(d.lights ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range')]
+      : [el('span', '', 'Material'), cell(choose(d.mat, Parts.MATERIALS, 'Material', v => Editor.change('mat', v)))]));
+  if (d.kind === 'lighting') return $('props').replaceChildren(el('span', '', 'Time of day'), cell(choose(d.time, ['day', 'night'], 'Time of day', v => Editor.change('time', v))));
+  const name = [el('span', '', 'Name'), cell(input('text', d.name, 'Name', v => Editor.change('name', v)))];
+  if (d.kind === 'script') {
+    const edit = el('button', 'primary', 'Edit code'); edit.onclick = () => openCode(d.script);
+    return $('props').replaceChildren(...name, el('span', '', 'Type'), el('span', '', d.type), el('span', '', 'Inside'), el('span', '', d.where), el('span', '', 'Code'), cell(edit));
+  }
   const three = (key, label) => {
     const box = el('span', 'three'), values = [...d[key]];
     box.append(...values.map((v, i) => input('number', v, `${label} ${'XYZ'[i]}`, x => {
@@ -119,19 +161,82 @@ function panels() {
     })));
     return [el('span', '', label), box];
   };
-  const cell = node => { const s = el('span'); s.append(node); return s; };
-  $('props').replaceChildren(
-    el('span', '', 'Name'), cell(input('text', d.name, 'Name', v => Editor.change('name', v))),
+  const light = Parts.isLight(d.shape);
+  $('props').replaceChildren(...name,
     el('span', '', 'Color'), cell(input('color', d.color, 'Color', v => Editor.change('color', v))),
+    ...(light ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range'), ...(d.shape === 'spotlight' ? number(d, 'angle', 'Angle') : [])]
+      : [el('span', '', 'Material'), cell(choose(d.mat, Parts.MATERIALS, 'Material', v => Editor.change('mat', v)))]),
     ...three('pos', 'Position'), ...three('size', 'Size'), ...three('rot', 'Rotation'),
     el('span', '', 'Shape'), el('span', '', d.shape));
 }
+// The Explorer: click selects, Ctrl or Shift click selects more, double-click opens a script, + inserts
+const TYPES = { block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
+let lastClick = { row: -1, at: 0 };
+$('tree').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = Number(b.parentNode.dataset.row), row = Editor.tree()[i];
+  if (b.className === 'plus') return openMenu(row, b);
+  if (e.ctrlKey || e.metaKey || e.shiftKey) { if (row.toggle) row.toggle(); return; }
+  const twice = lastClick.row === i && Date.now() - lastClick.at < 500;
+  lastClick = { row: i, at: Date.now() };
+  if (twice && row.open) row.open(); else if (row.pick) row.pick();
+};
+function closeMenu() { $('insert').hidden = true; }
+function openMenu(row, near) {
+  const menu = $('insert'), search = el('input'), list = el('div');
+  search.placeholder = 'Search'; search.setAttribute('aria-label', 'Search things to insert');
+  const fill = () => list.replaceChildren(...row.add.filter(t => TYPES[t].toLowerCase().includes(search.value.trim().toLowerCase())).map(t => {
+    const b = el('button', '', `${ICONS[t]} ${TYPES[t]}`);
+    b.onclick = () => { closeMenu(); closeCode(); row.insert(t); };
+    return b;
+  }));
+  search.oninput = fill;
+  search.onkeydown = e => { if (e.key === 'Enter' && list.firstChild) list.firstChild.click(); if (e.key === 'Escape') closeMenu(); };
+  menu.replaceChildren(el('strong', '', 'Insert into ' + row.name), search, list); fill(); menu.hidden = false;
+  const r = near.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.right + 6)) + 'px';
+  menu.style.top = Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, r.top - 8)) + 'px';
+  search.focus();
+}
+addEventListener('pointerdown', e => { if (!e.target.closest('#insert, .plus')) closeMenu(); });
+
+// The script editor
+let editing = null;
+function check() {
+  const { lua, lauxlib, to_luastring, to_jsstring } = fengari, L = lauxlib.luaL_newstate();
+  const ok = lauxlib.luaL_loadbuffer(L, to_luastring($('source').value), null, to_luastring('=line')) === lua.LUA_OK;
+  $('codeError').textContent = ok ? '' : to_jsstring(lua.lua_tostring(L, -1));
+  lua.lua_close(L);
+}
+function openCode(script) {
+  editing = script; $('codeName').textContent = script.name; $('source').value = script.source; $('code').hidden = false; check(); $('source').focus();
+}
+function closeCode() {
+  if (!editing) return;
+  editing = null; $('code').hidden = true; Editor.commit(); $('canvas').focus();
+}
+$('source').oninput = () => { editing.source = $('source').value; check(); $('state').textContent = '● Unsaved changes'; };
+$('source').onkeydown = e => {
+  const s = e.target;
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); Editor.commit(); save(); }
+  else if (e.code === 'Escape') closeCode();
+  else if (e.code === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+  else if (e.code === 'Enter') { // keep the indent
+    const line = s.value.slice(s.value.lastIndexOf('\n', s.selectionStart - 1) + 1, s.selectionStart);
+    e.preventDefault(); document.execCommand('insertText', false, '\n' + line.match(/^\s*/)[0] + (/(\bthen|\bdo|\)|\{)\s*$/.test(line) && !/\bend\b/.test(line) && /(then|do|function.*\)|\{)\s*$/.test(line) ? '  ' : ''));
+  }
+};
+$('codeClose').onclick = closeCode;
+Editor.onOpen = openCode;
+Editor.onReload = () => { editing = null; $('code').hidden = true; };
+Editor.onNotice = text => print('warn', text);
 Editor.onChange = panels;
 Editor.onSave = save;
 $('save').onclick = save;
 $('snap').onchange = () => { Editor.setSnap($('snap').checked); $('snap').blur(); };
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { b.blur(); Editor.setMode(b.dataset.mode); });
-document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { b.blur(); Editor.add(b.dataset.add); });
+document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { b.blur(); closeCode(); Editor.add(b.dataset.add); });
+document.querySelectorAll('[data-script]').forEach(b => b.onclick = () => { b.blur(); closeCode(); Editor.addScript(b.dataset.script); });
 $('dup').onclick = () => Editor.duplicate();
 $('remove').onclick = () => Editor.remove();
 $('undo').onclick = () => Editor.undo();

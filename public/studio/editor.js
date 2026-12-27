@@ -1,20 +1,32 @@
 // CoreX viewport: a scene, a free-flying camera and click-to-select.
 const Editor = (() => {
   const $ = id => document.getElementById(id);
-  let sun, renderer, scene, cam, gizmo, outline, parts = [], selected = null, frame = 0, last = 0;
+  let sun, renderer, scene, cam, gizmo, outlines, pivot, parts = [], sel = [], frame = 0, last = 0;
   let mode = 'select', history = [], saved = '';
+  let globals = [], night = false, picked = null; // picked: a script or the Lighting settings
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
-  const make = d => { const m = Parts.make(d); Light.mark(m); scene.add(m); parts.push(m); return m; };
+  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); Light.mark(m); scene.add(m); parts.push(m); return m; };
   function free(m) {
     scene.remove(m);
     m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
   }
   const round = v => v.map(n => +n.toFixed(2));
-  const data = m => ({ name: m.name, shape: m.userData.shape, color: '#' + m.material.color.getHexString(),
-    pos: round(m.position.toArray()), size: round(m.scale.toArray()),
-    rot: round([m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg)), grid: m.userData.grid });
-  const snapshot = () => JSON.stringify(parts.map(data));
+  const copy = list => list.map(x => ({ name: x.name, type: x.type, source: x.source }));
+  function data(m) {
+    const u = m.userData;
+    return { name: m.name, shape: u.shape, color: '#' + m.material.color.getHexString(),
+      pos: round(m.position.toArray()), size: round(m.scale.toArray()),
+      rot: round([m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg)), grid: u.grid,
+      ...(u.mat !== 'plastic' && { mat: u.mat }),
+      ...(Parts.isLight(u.shape) && { brightness: u.brightness, range: u.range, angle: u.angle }),
+      ...(u.scripts.length && { scripts: copy(u.scripts) }) };
+  }
+  // everything in the project, the way it's saved
+  const serialize = () => [...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
+    ...(night ? [{ name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : [])];
+  const snapshot = () => JSON.stringify(serialize());
+  const scriptCount = () => parts.reduce((n, m) => n + m.userData.scripts.length, globals.length);
 
   function starter(template) {
     const d = (name, shape, color, pos, size, grid) => ({ name, shape, color, pos, size, rot: [0, 0, 0], grid });
@@ -25,73 +37,176 @@ const Editor = (() => {
     return list;
   }
   function load(list) {
-    parts.forEach(free); parts = [];
-    list.forEach(make);
+    parts.forEach(free); parts = []; globals = []; picked = null;
+    const dark = list.some(d => d.shape === 'lighting' && d.mat === 'night');
+    if (dark !== night) { night = dark; relight(); }
+    list.forEach(d => {
+      if (d.shape === 'lighting') return;
+      if (/script$/.test(d.shape)) globals.push({ name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
+      else make(d);
+    });
   }
+  function relight() { if (sun) sun.dispose(); sun = Light.apply(renderer, scene, night); }
   function build(project) {
-    scene = new THREE.Scene(); parts = []; selected = null;
-    if (sun) sun.dispose();
-    sun = Light.apply(renderer, scene);
+    scene = new THREE.Scene(); parts = []; sel = [];
+    night = false; relight();
     load(project.parts || starter(project.template));
-    outline = new THREE.BoxHelper(parts[0], 0x4da3ff); outline.visible = false; scene.add(outline, gizmo);
+    outlines = new THREE.Group(); pivot = new THREE.Object3D(); scene.add(outlines, pivot, gizmo);
     history = [snapshot()]; saved = history[0];
   }
 
   // Selection, editing and undo
-  function select(m) {
-    selected = m || null;
-    outline.visible = !!selected;
-    if (selected) outline.setFromObject(selected);
-    attach(); api.onChange();
+  const the = () => sel.length === 1 ? sel[0] : null; // the one selected part, if it's just one
+  function outline() {
+    outlines.children.slice().forEach(o => { outlines.remove(o); o.geometry.dispose(); o.material.dispose(); });
+    pivot.updateMatrixWorld(true);
+    sel.forEach(m => outlines.add(new THREE.BoxHelper(m, 0x4da3ff)));
   }
+  function select(list) {
+    sel = (Array.isArray(list) ? list : [list]).filter(Boolean); picked = null;
+    outline(); attach(); api.onChange();
+  }
+  const toggle = m => select(sel.includes(m) ? sel.filter(x => x !== m) : [...sel, m]);
+  const bounds = list => list.reduce((box, m) => box.expandByObject(m), new THREE.Box3());
+  // several parts move together around a point in their middle
   function attach() {
-    if (selected && mode !== 'select') { gizmo.setMode(mode); gizmo.attach(selected); } else gizmo.detach();
+    gizmo.detach();
+    if (!sel.length || mode === 'select') return;
+    gizmo.setMode(mode);
+    if (the()) return gizmo.attach(sel[0]);
+    bounds(sel).getCenter(pivot.position); pivot.rotation.set(0, 0, 0); pivot.scale.set(1, 1, 1); pivot.updateMatrixWorld(true);
+    gizmo.attach(pivot);
+  }
+  function grab() { if (gizmo.object === pivot) sel.forEach(m => pivot.attach(m)); }
+  function dragged() {
+    if (gizmo.object === pivot && mode === 'scale') {
+      // a group keeps its shape, so it only resizes evenly
+      const s = pivot.scale.toArray().reduce((a, b) => Math.abs(b - 1) > Math.abs(a - 1) ? b : a, 1);
+      pivot.scale.setScalar(Math.max(.05, Math.abs(s)));
+    } else if (mode === 'scale' && the()) Parts.retile(sel[0]);
+    pivot.updateMatrixWorld(true);
+    outlines.children.forEach(o => o.update());
+  }
+  function drop() {
+    const together = gizmo.object === pivot;
+    if (together) sel.forEach(m => { scene.attach(m); Parts.retile(m); });
+    commit();
+    if (together) attach();
   }
   // call after any change, so it can be undone
   function commit() {
     parts.forEach(m => {
+      const before = m.scale.toArray().join();
       m.scale.fromArray(m.scale.toArray().map(n => Math.min(1024, Math.max(.2, Math.abs(n)))));
       m.position.clampScalar(-2000, 2000);
+      if (m.scale.toArray().join() !== before) Parts.retile(m);
     });
-    if (selected) outline.setFromObject(selected);
+    outline();
     const now = snapshot();
     if (now !== history[history.length - 1]) { history.push(now); if (history.length > 100) history.shift(); }
     api.onChange();
   }
   function undo() {
     if (history.length < 2) return;
-    const at = parts.indexOf(selected);
-    history.pop(); load(JSON.parse(history[history.length - 1]));
-    select(parts[at]);
+    const at = sel.map(m => parts.indexOf(m));
+    history.pop(); gizmo.detach(); sel = []; load(JSON.parse(history[history.length - 1]));
+    api.onReload(); select(at.map(i => parts[i]));
   }
-  function add(shape) {
-    if (parts.length >= 1000) return;
-    // drop it in front of the camera, resting on whatever is there
+  // where new things go: in front of the camera, on whatever is there
+  function ahead() {
     const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(0, 0), cam);
     const hit = ray.intersectObjects(parts)[0];
-    const at = hit && hit.distance < 90 ? hit.point : cam.position.clone().addScaledVector(ray.ray.direction, 24);
-    const name = shape[0].toUpperCase() + shape.slice(1);
-    const m = make({ name, shape, color: '#a3a7b0', pos: [Math.round(at.x), Math.round(at.y) + 2, Math.round(at.z)], size: [4, 4, 4], rot: [0, 0, 0] });
+    return hit && hit.distance < 90 ? hit.point : cam.position.clone().addScaledVector(ray.ray.direction, 24);
+  }
+  const NAMES = { block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight',
+    script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
+  // names are how scripts find things, so keep new ones different
+  function unique(base) {
+    const used = new Set([...parts.map(m => m.name), ...globals.map(g => g.name), ...parts.flatMap(m => m.userData.scripts.map(s => s.name))]);
+    let name = base;
+    for (let i = 2; used.has(name); i++) name = base + i;
+    return name;
+  }
+  const lights = () => parts.filter(m => Parts.isLight(m.userData.shape)).length;
+  function add(shape) {
+    const light = Parts.isLight(shape);
+    if (parts.length >= 1000) return api.onNotice('A project can hold up to 1,000 parts.');
+    if (light && lights() >= 16) return api.onNotice('A project can hold up to 16 lights.');
+    const at = ahead();
+    const size = shape === 'pointlight' ? [1.5, 1.5, 1.5] : shape === 'spotlight' ? [2, 2, 2] : shape === 'spawn' ? [8, 1, 8] : [4, 4, 4];
+    const m = make({ name: unique(NAMES[shape]), shape, color: light ? '#ffd79a' : shape === 'spawn' ? '#d7d9de' : '#a3a7b0',
+      pos: [Math.round(at.x), Math.round(at.y) + (light ? 8 : shape === 'spawn' ? 1 : 2), Math.round(at.z)], size, rot: [0, 0, 0] });
     select(m); commit();
   }
+  const STARTERS = {
+    script: "-- A Script runs when the game starts.\n-- script.Parent is the part it is inside.\nlocal part = script.Parent\n\npart.Touched:Connect(function(hit)\n  local humanoid = hit.Parent:FindFirstChild(\"Humanoid\")\n  if humanoid then\n    print(\"Touched!\")\n    part.Color = Color3.fromRGB(0, 200, 90)\n  end\nend)\n",
+    localscript: "-- A LocalScript can use the player who is playing.\nlocal player = game.Players.LocalPlayer\nlocal humanoid = player.Character.Humanoid\n\nhumanoid.WalkSpeed = 24\nprint(\"Hello, \" .. player.Name)\n",
+    modulescript: "-- Share code between scripts with require().\nlocal module = {}\n\nfunction module.greet(name)\n  return \"Hello, \" .. name\nend\n\nreturn module\n"
+  };
+  // into: a part, or 'workspace', 'server' or 'replicated'. Without it, the selected part or the server.
+  function addScript(type, into) {
+    if (scriptCount() >= 60) return api.onNotice('A project can hold up to 60 scripts.');
+    if (!into) into = (picked && picked.owner) || the() || 'server';
+    const script = { name: unique(NAMES[type]), type, source: STARTERS[type] };
+    let owner = null;
+    // the part example only makes sense inside a part
+    if (type === 'script' && typeof into === 'string') script.source = '-- A Script runs when the game starts.\nprint("Hello world!")\n';
+    if (typeof into === 'string') { script.in = into; globals.push(script); }
+    else { owner = into; owner.userData.scripts.push(script); }
+    pickScript(owner, script); commit(); api.onOpen(script);
+  }
+  function pickScript(owner, script) {
+    select([]); picked = { owner, script }; api.onChange();
+  }
   function duplicate() {
-    if (!selected || selected.userData.shape === 'spawn' || parts.length >= 1000) return;
-    const d = data(selected); d.pos[0] += d.size[0];
-    select(make(d)); commit();
+    if (picked && picked.script) {
+      if (scriptCount() >= 60) return;
+      const script = { ...picked.script, name: unique(picked.script.name) }, owner = picked.owner;
+      (owner ? owner.userData.scripts : globals).push(script); pickScript(owner, script); return commit();
+    }
+    const from = sel.filter(m => m.userData.shape !== 'spawn');
+    if (!from.length) return;
+    if (parts.length + from.length > 1000) return api.onNotice('A project can hold up to 1,000 parts.');
+    if (lights() + from.filter(m => Parts.isLight(m.userData.shape)).length > 16) return api.onNotice('A project can hold up to 16 lights.');
+    const box = bounds(from), wide = Math.max(1, Math.round(box.max.x - box.min.x));
+    select(from.map(m => {
+      const d = data(m); d.pos[0] += wide;
+      if (scriptCount() + (d.scripts || []).length > 60) delete d.scripts;
+      return make(d);
+    }));
+    commit();
   }
   function remove() {
-    if (!selected || selected.userData.shape === 'spawn') return;
-    parts.splice(parts.indexOf(selected), 1); gizmo.detach(); free(selected);
-    select(null); commit();
+    if (picked && picked.script) {
+      const list = picked.owner ? picked.owner.userData.scripts : globals;
+      list.splice(list.indexOf(picked.script), 1); picked = null; api.onReload(); return commit();
+    }
+    if (!sel.length) return;
+    let spawns = parts.filter(m => m.userData.shape === 'spawn').length;
+    const gone = sel.filter(m => m.userData.shape !== 'spawn' || spawns-- > 1);
+    if (gone.length < sel.length) api.onNotice('A game needs one SpawnPoint.');
+    if (!gone.length) return;
+    gizmo.detach(); gone.forEach(m => { parts.splice(parts.indexOf(m), 1); free(m); });
+    api.onReload(); select([]); commit();
   }
   function change(key, value) {
-    if (!selected) return;
-    if (key === 'name') selected.name = value.trim().slice(0, 40) || selected.name;
-    if (key === 'color') selected.material.color.set(value);
-    if (key === 'pos') selected.position.fromArray(value);
-    if (key === 'size') selected.scale.fromArray(value);
-    if (key === 'rot') selected.rotation.set(...value.map(n => THREE.MathUtils.degToRad(n % 360)));
-    commit();
+    if (key === 'time') { night = value === 'night'; relight(); return commit(); }
+    if (picked && picked.script) {
+      if (key === 'name') picked.script.name = value.trim().slice(0, 40) || picked.script.name;
+      return commit();
+    }
+    sel.forEach(m => {
+      if (key === 'name') m.name = value.trim().slice(0, 40) || m.name;
+      if (key === 'color') m.material.color.set(value);
+      if (key === 'pos') m.position.fromArray(value);
+      if (key === 'size') { m.scale.fromArray(value.map(Math.abs)); Parts.retile(m); }
+      if (key === 'rot') m.rotation.set(...value.map(n => THREE.MathUtils.degToRad(n % 360)));
+      if (key === 'mat' && !Parts.isLight(m.userData.shape)) { m.userData.grid = false; Parts.setMaterial(m, value); Parts.retile(m); }
+      const limits = { brightness: [0, 10], range: [1, 120], angle: [10, 160] }[key];
+      if (limits) m.userData[key] = Math.max(limits[0], Math.min(limits[1], value));
+      Parts.glow(m);
+    });
+    if (sel.length) { commit(); attach(); }
   }
   function setMode(m) { mode = m; attach(); api.onChange(); }
   function setSnap(on) {
@@ -100,12 +215,25 @@ const Editor = (() => {
 
   function home() { cam.position.set(18, 14, 24); yaw = .65; pitch = -.42; }
   function focus() {
-    if (!selected) return;
-    const size = selected.scale.length();
+    if (!sel.length) return;
+    const box = bounds(sel), size = box.getSize(new THREE.Vector3()).length();
     const back = new THREE.Vector3(0, 0, 1).applyQuaternion(cam.quaternion);
-    cam.position.copy(selected.position).addScaledVector(back, Math.min(120, size * 1.3 + 4));
+    cam.position.copy(box.getCenter(new THREE.Vector3())).addScaledVector(back, Math.min(120, size * 1.3 + 4));
   }
-
+  // ground-sized parts are left out of "select all" and box selecting
+  const small = m => Math.max(m.scale.x, m.scale.z) < 128;
+  const selectAll = () => select(parts.filter(small));
+  // everything whose middle is inside a rectangle drawn on the screen
+  function inside(x1, y1, x2, y2) {
+    const r = $('canvas').getBoundingClientRect(), at = new THREE.Vector3();
+    cam.updateMatrixWorld();
+    return parts.filter(m => {
+      if (!small(m)) return false;
+      at.copy(m.position).project(cam);
+      const x = r.left + (at.x + 1) / 2 * r.width, y = r.top + (1 - at.y) / 2 * r.height;
+      return at.z < 1 && x >= Math.min(x1, x2) && x <= Math.max(x1, x2) && y >= Math.min(y1, y2) && y <= Math.max(y1, y2);
+    });
+  }
   function tick(ms) {
     frame = requestAnimationFrame(tick);
     const dt = Math.min(.1, (ms - (last || ms)) / 1000); last = ms;
@@ -125,38 +253,49 @@ const Editor = (() => {
   function controls() {
     const c = $('canvas');
     c.oncontextmenu = e => e.preventDefault();
-    c.onpointerdown = e => { c.focus(); if (document.activeElement !== c) c.focus(); if (e.button === 0 && gizmo.object && gizmo.axis) return; c.setPointerCapture(e.pointerId); drag = { button: e.button, x: e.clientX, y: e.clientY, moved: 0 }; e.preventDefault(); };
+    c.onpointerdown = e => { c.focus(); if (document.activeElement !== c) c.focus(); if (e.button === 0 && gizmo.object && gizmo.axis) return; c.setPointerCapture(e.pointerId); drag = { button: e.button, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: 0 }; e.preventDefault(); };
     c.onpointermove = e => {
       if (!drag) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
       if (drag.button === 1) cam.position.add(new THREE.Vector3(-dx * .06, dy * .06, 0).applyQuaternion(cam.quaternion));
       else if (drag.button === 2 || e.pointerType === 'touch') { yaw -= dx * .005; pitch = Math.max(-1.55, Math.min(1.55, pitch - dy * .005)); }
+      else if (drag.moved >= 6) { // left-drag draws a selection box
+        const r = c.getBoundingClientRect(), band = $('band');
+        Object.assign(band.style, { left: Math.min(drag.sx, e.clientX) - r.left + 'px', top: Math.min(drag.sy, e.clientY) - r.top + 'px',
+          width: Math.abs(e.clientX - drag.sx) + 'px', height: Math.abs(e.clientY - drag.sy) + 'px' });
+        band.hidden = false;
+      }
     };
     c.onpointerup = e => {
       if (drag && drag.button === 0 && drag.moved < 6) {
         const r = c.getBoundingClientRect(), ray = new THREE.Raycaster();
         ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam);
         const hit = ray.intersectObjects(parts)[0];
-        select(hit && hit.object);
+        if (e.ctrlKey || e.metaKey || e.shiftKey) { if (hit) toggle(hit.object); }
+        else select(hit && hit.object);
+      } else if (drag && drag.button === 0 && !$('band').hidden) {
+        const found = inside(drag.sx, drag.sy, e.clientX, e.clientY);
+        select(e.ctrlKey || e.metaKey || e.shiftKey ? [...new Set([...sel, ...found])] : found);
       }
-      drag = null;
+      drag = null; $('band').hidden = true;
     };
-    c.onpointercancel = () => { drag = null; };
+    c.onpointercancel = () => { drag = null; $('band').hidden = true; };
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const step = -Math.sign(e.deltaY) * 3;
       cam.position.add(new THREE.Vector3(0, 0, -step).applyQuaternion(cam.quaternion));
     }, { passive: false });
     addEventListener('keydown', e => {
-      if (!frame || api.testing || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
+      if (!frame || api.testing || ['TEXTAREA', 'SELECT'].includes(e.target.tagName) || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
       if (e.ctrlKey || e.metaKey) {
-        const run = { KeyD: duplicate, KeyZ: undo, KeyS: () => api.onSave() }[e.code];
+        const run = { KeyA: selectAll, KeyD: duplicate, KeyZ: undo, KeyS: () => api.onSave() }[e.code];
         if (run) { e.preventDefault(); run(); }
         return;
       }
       keys[e.code] = true;
       if (e.code === 'KeyF') focus();
+      if (e.code === 'Escape') select([]);
       if (e.code === 'Delete' || e.code === 'Backspace') remove();
       const m = { Digit1: 'select', Digit2: 'translate', Digit3: 'scale', Digit4: 'rotate' }[e.code];
       if (m) setMode(m);
@@ -165,14 +304,46 @@ const Editor = (() => {
     addEventListener('blur', () => { keys = {}; drag = null; });
   }
 
+  // What the Explorer's + button offers in each place
+  const SHAPE_LIST = ['block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight'];
+  const SCRIPT_LIST = ['script', 'localscript', 'modulescript'];
+  function insert(type, into) {
+    if (SCRIPT_LIST.includes(type)) addScript(type, into); else add(type);
+  }
+  function tree() {
+    const rows = [];
+    const row = (name, kind, depth, extra) => rows.push({ name, kind, depth, ...extra });
+    const script = (owner, x, depth) => row(x.name, x.type, depth, { selected: !!picked && picked.script === x, pick: () => pickScript(owner, x), toggle: () => pickScript(owner, x), open: () => api.onOpen(x) });
+    const holder = (name, kind, key, add, depth = 0) => {
+      row(name, kind, depth, { add, insert: type => insert(type, key) });
+      globals.filter(g => g.in === key).forEach(g => script(null, g, depth + 1));
+    };
+    holder('Workspace', 'root', 'workspace', [...SHAPE_LIST, ...SCRIPT_LIST]);
+    parts.forEach(m => {
+      row(m.name, m.userData.shape, 1, { selected: sel.includes(m), pick: () => select(m), toggle: () => toggle(m), add: SCRIPT_LIST, insert: type => addScript(type, m) });
+      m.userData.scripts.forEach(x => script(m, x, 2));
+    });
+    row('Lighting', 'lighting', 0, { selected: !!picked && !!picked.lighting, pick: () => { select([]); picked = { lighting: true }; api.onChange(); }, add: ['pointlight', 'spotlight'], insert: type => add(type) });
+    holder('ReplicatedStorage', 'root', 'replicated', ['modulescript']);
+    holder('ServerScriptService', 'root', 'server', ['script', 'modulescript']);
+    return rows;
+  }
+  const PLACES = { workspace: 'Workspace', server: 'ServerScriptService', replicated: 'ReplicatedStorage' };
+  function current() {
+    if (picked && picked.lighting) return { kind: 'lighting', time: night ? 'night' : 'day' };
+    if (picked) return { kind: 'script', name: picked.script.name, type: NAMES[picked.script.type], where: picked.owner ? picked.owner.name : PLACES[picked.script.in], script: picked.script };
+    if (sel.length > 1) {
+      const all = sel.map(m => ({ ...data(m), mat: m.userData.mat }));
+      return { kind: 'many', count: sel.length, color: all[0].color, mat: all[0].mat, lights: all.every(d => Parts.isLight(d.shape)), brightness: all[0].brightness, range: all[0].range };
+    }
+    return the() && { kind: 'part', ...data(sel[0]), mat: sel[0].userData.mat };
+  }
   const api = {
-    onChange() {}, onSave() {},
-    add, duplicate, remove, undo, change, setMode, setSnap, focus, home,
-    select: i => select(parts[i]),
+    onChange() {}, onSave() {}, onOpen() {}, onReload() {}, onNotice() {},
+    add, addScript, duplicate, remove, undo, change, setMode, setSnap, focus, home, commit, tree, selectAll,
     mode: () => mode,
-    list: () => parts.map(m => ({ name: m.name, selected: m === selected })),
-    selected: () => selected && data(selected),
-    parts: () => parts.map(data),
+    selected: current,
+    parts: serialize,
     dirty: () => !!frame && snapshot() !== saved,
     markSaved(list) { saved = JSON.stringify(list); api.onChange(); },
     open(project) {
@@ -182,10 +353,11 @@ const Editor = (() => {
         cam = new THREE.PerspectiveCamera(65, 1, .1, 1000);
         controls();
         gizmo = new THREE.TransformControls(cam, $('canvas'));
-        gizmo.addEventListener('objectChange', () => outline.setFromObject(selected));
-        gizmo.addEventListener('mouseUp', commit);
+        gizmo.addEventListener('mouseDown', grab);
+        gizmo.addEventListener('objectChange', dragged);
+        gizmo.addEventListener('mouseUp', drop);
       }
-      setSnap($('snap').checked); mode = 'select';
+      setSnap($('snap').checked); mode = 'select'; picked = null;
       cam.position.set(0, 0, 0); home(); cam.rotation.set(pitch, yaw, 0, 'YXZ'); cam.updateMatrixWorld();
       build(project); keys = {}; last = 0;
       frame = requestAnimationFrame(tick);

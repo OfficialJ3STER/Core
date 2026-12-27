@@ -15,12 +15,13 @@ pool.on('error', e => console.error(e.message));
 const app = express();
 app.set('trust proxy', 1);
 // studio saves are bigger than everything else
-app.use('/api/projects', express.json({ limit: '600kb' }));
+app.use('/api/projects', express.json({ limit: '1600kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 const gizmo = fs.readFileSync(path.join(path.dirname(require.resolve('three/build/three.min.js')), '../examples/js/controls/TransformControls.js'), 'utf8')
   .replace('AXIS_FLIP_TRESHOLD = 0.0', 'AXIS_FLIP_TRESHOLD = -Infinity');
 app.get('/vendor/transform.js', (req, res) => res.type('js').send(gizmo));
+app.get('/vendor/fengari.js', (req, res) => res.sendFile(require.resolve('fengari-web/dist/fengari-web.js')));
 app.get('/vendor/three.min.js', (req, res) => res.sendFile(require.resolve('three/build/three.min.js')));
 
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
@@ -215,16 +216,24 @@ app.delete('/api/account', limit, signedIn(async (req, res, me) => {
   res.json({});
 }));
 
-// Profiles: visible to the player and their friends
+// Profiles. Everyone signed in can see the avatar, items and games. The About text and
+// online status are only for friends.
 app.get('/api/users/:name', signedIn(async (req, res, me) => {
   const u = (await pool.query(
-    'SELECT id,username,look,hat,wear,verified,bio,created_at,is_admin FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
-  const allowed = u && (me.is_admin || u.id === me.id ||
-    (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount);
-  if (!allowed) return res.status(404).json({ error: 'You can only view your own and your friends\' profiles.' });
+    'SELECT id,username,look,hat,wear,verified,bio,created_at,is_admin,banned,allow_requests FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
+  if (!u || (u.banned && !me.is_admin)) return res.status(404).json({ error: 'No player has that username.' });
+  const link = (await pool.query(`SELECT accepted, requester_id=$1 AS sent FROM friendships WHERE ${PAIR}`, [me.id, u.id])).rows[0];
+  const relation = u.id === me.id ? 'self' : !link ? 'none' : link.accepted ? 'friend' : link.sent ? 'outgoing' : 'incoming';
+  const close = relation === 'self' || relation === 'friend';
   const n = await pool.query('SELECT count(*)::int AS n FROM friendships WHERE accepted AND $1 IN (requester_id,addressee_id)', [u.id]);
-  res.json({ username: u.username, look: { ...u.look, ...u.wear, hat: u.hat }, verified: u.verified, bio: u.bio, joined: u.created_at, friends: n.rows[0].n, mine: u.id === me.id, admin: u.is_admin,
-    status: u.id === me.id || (await pool.query(`SELECT 1 FROM friendships WHERE accepted AND ${PAIR}`, [me.id, u.id])).rowCount ? status(u.id) : null });
+  const games = await pool.query("SELECT 'p'||id AS id, name FROM projects WHERE user_id=$1 AND published IS NOT NULL ORDER BY published_at DESC LIMIT 12", [u.id]);
+  const lim = await limiteds(), mine = await owned(u.id);
+  const wearing = [u.hat, ...Object.values(u.wear || {})].filter(id => Object.hasOwn(ITEMS, id || '')).map(id => ({
+    id, name: ITEMS[id].name, slot: ITEMS[id].slot, price: lim[id] ? lim[id].price : ITEMS[id].price,
+    limited: !!lim[id], serial: (mine.find(r => r.item === id) || {}).serial || null }));
+  res.json({ username: u.username, look: { ...u.look, ...u.wear, hat: u.hat }, verified: u.verified, admin: u.is_admin,
+    joined: u.created_at, friends: n.rows[0].n, items: mine.length, wearing, games: games.rows, relation,
+    canAdd: u.allow_requests, bio: close || me.is_admin ? u.bio : null, status: close ? status(u.id) : null });
 }));
 
 app.put('/api/bio', signedIn(async (req, res, me) => {
@@ -249,11 +258,12 @@ app.post('/api/daily', signedIn(async (req, res, me) => {
 const owned = async id => (await pool.query('SELECT item,serial FROM owned_items WHERE user_id=$1', [id])).rows;
 const limiteds = async () => Object.fromEntries((await pool.query('SELECT * FROM limited_items')).rows.map(r => [r.item, r]));
 
+const offsale = async () => new Set((await pool.query('SELECT item FROM offsale_items')).rows.map(r => r.item));
 app.get('/api/shop', signedIn(async (req, res, me) => {
-  const lim = await limiteds(), mine = await owned(me.id);
+  const lim = await limiteds(), mine = await owned(me.id), off = await offsale();
   const items = Object.fromEntries(Object.entries(ITEMS).map(([id, it]) => [id, lim[id]
     ? { ...it, price: lim[id].price, limited: true, stock: lim[id].stock, left: Math.max(0, lim[id].stock - lim[id].sold) }
-    : it]));
+    : it]).map(([id, it]) => [id, off.has(id) ? { ...it, offsale: true } : it]));
   res.json({ items, owned: mine.map(r => r.item), serials: Object.fromEntries(mine.filter(r => r.serial).map(r => [r.item, r.serial])), daily: DAILY });
 }));
 
@@ -271,6 +281,7 @@ app.post('/api/shop/:item', signedIn(async (req, res, me) => {
     await db.query('BEGIN');
     const added = await db.query('INSERT INTO owned_items (user_id,item) VALUES ($1,$2) ON CONFLICT DO NOTHING', [me.id, item]);
     if (!added.rowCount) return await fail('You already own that.');
+    if ((await db.query('SELECT 1 FROM offsale_items WHERE item=$1', [item])).rowCount) return await fail("That item is off sale.");
     let price = ITEMS[item].price;
     // locks the row, so two people can't both buy the last copy
     const lim = (await db.query('SELECT * FROM limited_items WHERE item=$1 FOR UPDATE', [item])).rows[0];
@@ -321,15 +332,38 @@ app.post('/api/projects', signedIn(async (req, res, me) => {
   if (!r.rowCount) return res.status(409).json({ error: 'You can have up to 50 projects. Delete one first.' });
   res.json(r.rows[0]);
 }));
-const SHAPES = ['block', 'ball', 'cylinder', 'wedge', 'spawn'];
+const SHAPES = ['block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight', 'lighting'];
+const SCRIPTS = ['script', 'localscript', 'modulescript'];
 const projectId = req => { const id = Number(req.params.id); return Number.isInteger(id) && id > 0 && id < 2147483647 ? id : 0; };
 // Keep only the fields we know, with sensible values
+const MATERIALS = ['plastic', 'smooth', 'wood', 'planks', 'brick', 'concrete', 'metal', 'grass', 'sand', 'fabric', 'ice', 'glass', 'neon'];
+const isLight = p => p.shape === 'pointlight' || p.shape === 'spotlight';
 function cleanParts(list) {
-  if (!Array.isArray(list) || list.length > 1000) return null;
-  const vec = (v, min, max) => Array.isArray(v) && v.length === 3 && v.every(n => Number.isFinite(n) && n >= min && n <= max);
-  const ok = p => p && typeof p.name === 'string' && p.name.length >= 1 && p.name.length <= 40 && SHAPES.includes(p.shape) &&
-    /^#[0-9a-f]{6}$/i.test(p.color) && vec(p.pos, -2000, 2000) && vec(p.size, .1, 1024) && vec(p.rot, -360, 360);
-  return list.every(ok) ? list.map(({ name, shape, color, pos, size, rot, grid }) => ({ name, shape, color, pos, size, rot, grid: grid === true })) : null;
+  if (!Array.isArray(list) || list.length > 1100) return null;
+  const num = (n, min, top) => Number.isFinite(n) && n >= min && n <= top;
+  const vec = (v, min, top) => Array.isArray(v) && v.length === 3 && v.every(n => num(n, min, top));
+  const named = p => p && typeof p.name === 'string' && p.name.length >= 1 && p.name.length <= 40;
+  let scripts = 0, lights = 0, parts = 0;
+  const script = s => named(s) && SCRIPTS.includes(s.type) && typeof s.source === 'string' && s.source.length <= 20000 && ++scripts <= 60;
+  const out = [];
+  for (const p of list) {
+    if (!named(p)) return null;
+    if (SCRIPTS.includes(p.shape)) { // a script that isn't inside a part
+      if (!script({ ...p, type: p.shape })) return null;
+      out.push({ name: p.name, shape: p.shape, source: p.source, ...(['workspace', 'replicated'].includes(p.in) && { in: p.in }) });
+      continue;
+    }
+    if (!SHAPES.includes(p.shape) || !/^#[0-9a-f]{6}$/i.test(p.color) || !vec(p.pos, -2000, 2000) || !vec(p.size, .1, 1024) || !vec(p.rot, -360, 360)) return null;
+    if (p.mat !== undefined && !(p.shape === 'lighting' ? ['day', 'night'] : MATERIALS).includes(p.mat)) return null;
+    const light = isLight(p);
+    if (light && !(num(p.brightness, 0, 10) && num(p.range, 1, 120) && num(p.angle, 10, 160) && ++lights <= 16)) return null;
+    if (p.scripts !== undefined && !(Array.isArray(p.scripts) && p.scripts.every(script))) return null;
+    if (p.shape !== 'lighting' && ++parts > 1000) return null;
+    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true,
+      ...(p.mat && { mat: p.mat }), ...(light && { brightness: p.brightness, range: p.range, angle: p.angle }),
+      ...(p.scripts && p.scripts.length && { scripts: p.scripts.map(s => ({ name: s.name, type: s.type, source: s.source })) }) });
+  }
+  return out;
 }
 app.get('/api/projects/:id', signedIn(async (req, res, me) => {
   const r = await pool.query('SELECT id,name,template,parts,published IS NOT NULL AS published FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
@@ -338,7 +372,7 @@ app.get('/api/projects/:id', signedIn(async (req, res, me) => {
 }));
 app.put('/api/projects/:id', signedIn(async (req, res, me) => {
   const parts = cleanParts((req.body || {}).parts);
-  if (!parts) return res.status(400).json({ error: "Couldn't save. A project can hold up to 1,000 parts." });
+  if (!parts) return res.status(400).json({ error: "Couldn't save. A project can hold up to 1,000 parts, 16 lights and 60 scripts." });
   const r = await pool.query('UPDATE projects SET parts=$3, updated_at=now() WHERE id=$1 AND user_id=$2', [projectId(req), me.id, JSON.stringify(parts)]);
   if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
   res.json({});
@@ -396,6 +430,34 @@ app.put('/api/admin/limited/:item', adminOnly(async (req, res) => {
 }));
 app.delete('/api/admin/limited/:item', adminOnly(async (req, res) => {
   await pool.query('DELETE FROM limited_items WHERE item=$1', [req.params.item]);
+  res.json({});
+}));
+
+// Take an item off sale (nobody new can get it), or put it back
+app.put('/api/admin/offsale/:item', adminOnly(async (req, res) => {
+  if (!Object.hasOwn(ITEMS, req.params.item)) return res.status(404).json({ error: 'Unknown item.' });
+  await pool.query('INSERT INTO offsale_items (item) VALUES ($1) ON CONFLICT DO NOTHING', [req.params.item]);
+  res.json({});
+}));
+app.delete('/api/admin/offsale/:item', adminOnly(async (req, res) => {
+  await pool.query('DELETE FROM offsale_items WHERE item=$1', [req.params.item]);
+  res.json({});
+}));
+
+// See what a player owns, and take items away
+app.get('/api/admin/users/:name/items', adminOnly(async (req, res) => {
+  const u = await findUser(req.params.name);
+  if (!u) return res.status(404).json({ error: 'No player has that username.' });
+  res.json({ items: (await owned(u.id)).filter(r => Object.hasOwn(ITEMS, r.item)).map(r => ({ id: r.item, name: ITEMS[r.item].name, slot: ITEMS[r.item].slot, serial: r.serial })) });
+}));
+app.delete('/api/admin/users/:name/items/:item', adminOnly(async (req, res) => {
+  const u = await findUser(req.params.name), { item } = req.params;
+  if (!u || !Object.hasOwn(ITEMS, item)) return res.status(404).json({ error: 'Unknown player or item.' });
+  const r = await pool.query('DELETE FROM owned_items WHERE user_id=$1 AND item=$2', [u.id, item]);
+  if (!r.rowCount) return res.status(404).json({ error: "They don't own that." });
+  const { slot } = ITEMS[item];
+  if (slot === 'hat') await pool.query('UPDATE users SET hat=NULL WHERE id=$1 AND hat=$2', [u.id, item]);
+  else await pool.query('UPDATE users SET wear=wear - $2::text WHERE id=$1 AND wear->>$2=$3', [u.id, slot, item]);
   res.json({});
 }));
 

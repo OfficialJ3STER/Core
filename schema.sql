@@ -56,3 +56,5 @@ CREATE TABLE IF NOT EXISTS projects (
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS parts jsonb;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS published jsonb;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS published_at timestamptz;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+CREATE TABLE IF NOT EXISTS offsale_items (item text PRIMARY KEY);

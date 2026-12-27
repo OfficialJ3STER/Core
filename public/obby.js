@@ -1,7 +1,11 @@
 // Sky Obby. Needs three.min.js and avatar.js loaded first.
 const Obby = (() => {
   const $ = id => document.getElementById(id);
-  const HALF = .45, TALL = 1.7, SPEED = 7, JUMP = 11, GRAVITY = 30, STEP = 1 / 120;
+  const STEP = 1 / 120;
+  // CoreX games use a bigger character (about 5 studs tall) than the built-in ones
+  const SIZES = { small: { HALF: .45, TALL: 1.7, SPEED: 7, JUMP: 11, GRAVITY: 30, SCALE: .42 }, big: { HALF: 1, TALL: 4.9, SPEED: 16, JUMP: 35, GRAVITY: 80, SCALE: 1.2 } };
+  let HALF, TALL, SPEED, JUMP, GRAVITY, SCALE, BIG = 1;
+  let built = [], touching = new Set(), scripts = null, health = 100;
   let renderer, sun, level3 = null, floorY = -20, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
   let allowLock = true; // players can turn shift lock off in the menu
@@ -21,35 +25,117 @@ const Obby = (() => {
   // pushed out of the triangles of nearby parts.
   const ball = new THREE.Vector3(), near = new THREE.Vector3(), push = new THREE.Vector3();
   function customLevel() {
-    solids = []; hazards = []; movers = []; spinners = []; checks = [];
+    solids = []; hazards = []; movers = []; spinners = []; checks = []; built = []; touching = new Set();
     let spawn = new THREE.Vector3(0, 2, 0), lowest = 0;
     for (const d of level3.parts) {
+      if (!d.size || d.shape === 'lighting' || /script$/.test(d.shape)) continue;
       const m = Parts.make(d); scene.add(m); m.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(m), half = box.getSize(new THREE.Vector3()).multiplyScalar(.5);
-      const g = m.geometry, pos = g.attributes.position, index = g.index, tris = [];
-      const vert = i => new THREE.Vector3().fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(m.matrixWorld);
-      for (let i = 0; i < (index ? index.count : pos.count); i += 3) tris.push(new THREE.Triangle(vert(i), vert(i + 1), vert(i + 2)));
-      solids.push({ m, box, tris, w: half.x, h: half.y, d: half.z });
-      lowest = Math.min(lowest, box.min.y);
-      if (d.shape === 'spawn') spawn = new THREE.Vector3(m.position.x, box.max.y + .05, m.position.z);
+      const light = Parts.isLight(d.shape);
+      const part = { m, id: built.length + 1, scripts: d.scripts || [], collide: !light, solid: !light };
+      built.push(part);
+      if (light) continue; // you can walk through lights
+      shape(part); solids.push(part);
+      lowest = Math.min(lowest, part.box.min.y);
+      if (d.shape === 'spawn') spawn = new THREE.Vector3(m.position.x, part.box.max.y + .05, m.position.z);
     }
     floorY = lowest - 30;
     checks.push({ b: null, spawn });
     goal = {};
   }
+  function shape(part) {
+    const m = part.m; m.updateMatrixWorld(true);
+    const box = part.box = new THREE.Box3().setFromObject(m), half = box.getSize(new THREE.Vector3()).multiplyScalar(.5);
+    const g = m.geometry, pos = g.attributes.position, index = g.index, tris = part.tris = [];
+    const vert = i => new THREE.Vector3().fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(m.matrixWorld);
+    for (let i = 0; i < (index ? index.count : pos.count); i += 3) tris.push(new THREE.Triangle(vert(i), vert(i + 1), vert(i + 2)));
+    part.w = half.x; part.h = half.y; part.d = half.z;
+  }
+
+  // Scripts see and change the game only through these two functions
+  const hex = c => '#' + c.getHexString();
+  const scriptHost = {
+    get(id, key) {
+      if (id === 0) {
+        if (key === 'Name') return [me];
+        if (key === 'Position') return [p.x, p.y + TALL / 2, p.z];
+        return [key === 'Health' ? (dead ? 0 : health) : key === 'WalkSpeed' ? SPEED : JUMP];
+      }
+      const part = built[id - 1], m = part && part.m;
+      if (!m) return [];
+      if (key === 'Position') return m.position.toArray();
+      if (key === 'Size') return m.scale.toArray();
+      if (key === 'Rotation') return [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg);
+      if (key === 'Color') return [m.material.color.r, m.material.color.g, m.material.color.b];
+      if (key === 'Transparency') return [1 - (m.material.transparent ? m.material.opacity : 1)];
+      if (key === 'CanCollide') return [part.collide];
+      if (key === 'Material') return [m.userData.mat];
+      if (key === 'Brightness') return [m.userData.brightness ?? 0];
+      if (key === 'Range') return [m.userData.range ?? 0];
+      if (key === 'Enabled') return [!!(m.userData.light && m.userData.light.visible)];
+      return [];
+    },
+    set(id, key, values) {
+      const num = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+      const three = (lo, hi) => values.slice(0, 3).map(v => num(v, lo, hi));
+      const v0 = values[0];
+      if (id === 0) {
+        if (key === 'Health') { health = num(v0, 0, 100); if (health <= 0) die(); }
+        else if (key === 'WalkSpeed') SPEED = num(v0, 0, 100);
+        else if (key === 'JumpPower') JUMP = num(v0, 0, 150);
+        else if (key === 'Position' && !dead) { p.fromArray(three(-4000, 4000)); p.y -= TALL / 2; v.set(0, 0, 0); ground = null; focus = null; }
+        return;
+      }
+      const part = built[id - 1], m = part && part.m;
+      if (!m) return;
+      let moved = false;
+      const before = m.position.clone();
+      if (key === 'Destroy') { scene.remove(m); part.gone = true; solids = solids.filter(s => s !== part); if (ground === part) ground = null; }
+      else if (key === 'Position') { m.position.fromArray(three(-4000, 4000)); moved = true; }
+      else if (key === 'Size') { m.scale.fromArray(three(.1, 1024)); Parts.retile(m); moved = true; }
+      else if (key === 'Rotation') { m.rotation.set(...three(-36000, 36000).map(THREE.MathUtils.degToRad)); moved = true; }
+      else if (key === 'Color') { m.material.color.setRGB(...three(0, 1)); Parts.glow(m); }
+      else if (key === 'Transparency') { const t = num(v0, 0, 1); m.material.transparent = t > 0; m.material.opacity = 1 - t; m.material.depthWrite = t === 0; m.material.visible = t < 1; m.material.needsUpdate = true; m.castShadow = t < .5 && !m.userData.noShadow; }
+      else if (key === 'CanCollide') part.collide = !!v0;
+      else if (key === 'Material' && Parts.MATERIALS.includes(v0)) Parts.setMaterial(m, v0);
+      else if (key === 'Brightness') { m.userData.brightness = num(v0, 0, 10); Parts.glow(m); }
+      else if (key === 'Range') { m.userData.range = num(v0, 1, 120); Parts.glow(m); }
+      else if (key === 'Enabled' && m.userData.light) m.userData.light.visible = !!v0;
+      if (moved && part.solid) {
+        shape(part);
+        if (ground === part) p.add(m.position.clone().sub(before)); // ride moving parts
+      }
+    },
+    log(kind, text) {
+      if (!level3 || !level3.test) return; // only the person testing sees script output
+      const line = document.createElement('div'); line.className = kind; line.textContent = text; $('obbyLog').append(line);
+      while ($('obbyLog').children.length > 8) $('obbyLog').firstChild.remove();
+      if (window.parent !== window) window.parent.postMessage({ output: kind, text }, location.origin);
+    }
+  };
+  function startScripts() {
+    scripts = null; $('obbyLog').replaceChildren();
+    const loose = level3.parts.filter(d => /script$/.test(d.shape)).map(d => ({ type: d.shape, name: d.name, source: d.source }));
+    if (!loose.length && !built.some(b => b.scripts.length)) return;
+    const list = built.map(b => ({ id: b.id, name: b.m.name, scripts: b.scripts }));
+    try { scripts = Scripts.start(scriptHost, list, loose); } catch (e) { scriptHost.log('error', 'Scripts could not start.'); }
+  }
+
   function collide() {
     ground = null;
+    const now_ = new Set();
     for (let pass = 0; pass < 2; pass++) for (const s of solids) {
       const b = s.box;
-      if (p.x + HALF < b.min.x || p.x - HALF > b.max.x || p.z + HALF < b.min.z || p.z - HALF > b.max.z || p.y + TALL < b.min.y || p.y - .06 > b.max.y) continue;
+      if (p.x + HALF < b.min.x || p.x - HALF > b.max.x || p.z + HALF < b.min.z || p.z - HALF > b.max.z || p.y + TALL < b.min.y || p.y - .06 * BIG > b.max.y) continue;
       for (const offset of [HALF, TALL / 2, TALL - HALF]) {
         ball.set(p.x, p.y + offset, p.z);
         for (const t of s.tris) {
           t.closestPointToPoint(ball, near);
           push.subVectors(ball, near);
           const far = push.length();
+          if (far < HALF + .1 * BIG) now_.add(s);
+          if (!s.collide) continue;
           // a touch below the feet still counts as standing
-          if (offset === HALF && far < HALF + .05 && push.y > far * .65 && v.y <= 0) ground = s;
+          if (offset === HALF && s.collide && far < HALF + .05 * BIG && push.y > far * .65 && v.y <= 0) ground = s;
           if (far >= HALF || far < 1e-6) continue;
           push.multiplyScalar((HALF - far) / far);
           const up = push.y / (HALF - far);
@@ -58,6 +144,8 @@ const Obby = (() => {
         }
       }
     }
+    if (scripts) for (const s of now_) if (!touching.has(s)) scripts.touch(s.id);
+    touching = now_;
   }
   const now = () => performance.now() / 1000;
 
@@ -206,7 +294,7 @@ const Obby = (() => {
       part.matrixWorld.decompose(bit.position, bit.quaternion, bit.scale);
       scene.add(bit);
       const r = n => (Math.random() - .5) * n;
-      debris.push({ bit, owner: m, age: 0, v: new THREE.Vector3(r(7), 3 + Math.random() * 6, r(7)), spin: new THREE.Vector3(r(12), r(12), r(12)) });
+      debris.push({ bit, owner: m, age: 0, v: new THREE.Vector3(r(7) * BIG, (3 + Math.random() * 6) * BIG, r(7) * BIG), spin: new THREE.Vector3(r(12), r(12), r(12)) });
     });
   }
   function fly(dt) {
@@ -230,6 +318,7 @@ const Obby = (() => {
     if (dead || won) return;
     if (arena()) { deaths++; hp = 0; dead = 3; } else { falls++; dead = 1.6; }
     held = 0; hotbar(); shatter(model); model.visible = false;
+    if (scripts) scripts.died();
   }
   // Standing still breathes and blinks; otherwise run or jump
   function pose(m, moving, air, offset) {
@@ -275,6 +364,7 @@ const Obby = (() => {
 
   function respawn() {
     dead = 0; focus = null; sweep(model); model.visible = true;
+    health = 100; if (custom()) ({ SPEED, JUMP } = SIZES.big);
     p.copy(checks[stage].spawn);
     if (arena()) { hp = 100; const a = Math.random() * Math.PI * 2; p.x += Math.sin(a) * 14; p.z += Math.cos(a) * 14; }
     v.set(0, 0, 0); ground = null; coyote = buffer = 0; yaw = arena() ? Math.atan2(p.x, p.z) : 0;
@@ -328,7 +418,8 @@ const Obby = (() => {
     if (buffer > 0 && coyote > 0) { v.y = JUMP; buffer = coyote = 0; }
     v.y -= GRAVITY * STEP;
     if (custom()) {
-      v.y = Math.max(v.y, -35);
+      if (scripts) { scripts.frame(STEP); if (dead) return; }
+      v.y = Math.max(v.y, -90);
       p.addScaledVector(v, STEP); collide();
     } else {
       move('x', v.x * STEP); move('z', v.z * STEP);
@@ -370,7 +461,7 @@ const Obby = (() => {
   }
   function addOther({ id, name, look, verified }) {
     removeOther(id);
-    const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
+    const m = Avatar.build(look); m.scale.setScalar(SCALE); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
     giveTools(m);
     Light.mark(m);
     const o = { kills: 0, hp: 100, swungAt: -9 };
@@ -445,7 +536,7 @@ const Obby = (() => {
         return;
       }
       o.dead = false;
-      if (!o.m.visible || Math.hypot(x - at.x, y - at.y, z - at.z) > 8) at.set(x, y, z);
+      if (!o.m.visible || Math.hypot(x - at.x, y - at.y, z - at.z) > 8 * BIG) at.set(x, y, z);
       else { at.x += (x - at.x) * k; at.y += (y - at.y) * k; at.z += (z - at.z) * k; }
       o.m.visible = true; o.m.rotation.y = r;
       pose(o.m, !!moving, !!air, o.offset);
@@ -462,9 +553,9 @@ const Obby = (() => {
     dist += (wanted - dist) * .2;
     pose(model, moving, !ground && !won, 0);
     holdPose(model, held, swungAt);
-    const flat = Math.cos(pitch) * dist, eye = p.y + 1.4;
+    const flat = Math.cos(pitch) * dist, eye = p.y + 1.4 * BIG * (BIG > 1 ? 1.2 : 1);
     // shift lock looks over the right shoulder
-    const side = lock ? 1 : 0;
+    const side = lock ? BIG : 0;
     const goalHead = new THREE.Vector3(p.x + Math.cos(yaw) * side, eye, p.z - Math.sin(yaw) * side);
     focus = focus ? focus.lerp(goalHead, .35) : goalHead;
     const head = focus.clone();
@@ -476,7 +567,7 @@ const Obby = (() => {
     cam.lookAt(head);
     sun.follow(p);
     // don't let a very close camera fill the screen with your own head
-    model.visible = !dead && cam.position.distanceTo(head) > 1.8;
+    model.visible = !dead && cam.position.distanceTo(head) > 1.8 * BIG;
     renderer.render(scene, cam);
   }
   function tick(ms) {
@@ -543,7 +634,7 @@ const Obby = (() => {
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const pixels = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-      wanted = Math.max(4, Math.min(30, wanted * Math.exp(pixels * .0012)));
+      wanted = Math.max(4 * BIG, Math.min(30 * BIG, wanted * Math.exp(pixels * .0012)));
     }, { passive: false });
     c.onpointerup = e => { if (look && look.click && Math.hypot(e.clientX - look.sx, e.clientY - look.sy) < 8) attack(); look = null; };
     c.onpointercancel = () => { look = null; };
@@ -577,20 +668,24 @@ const Obby = (() => {
     }
     scene = new THREE.Scene();
     if (sun) sun.dispose();
-    sun = Light.apply(renderer, scene);
+    sun = Light.apply(renderer, scene, custom() && level3.parts.some(d => d.shape === 'lighting' && d.mat === 'night'));
+    const size = SIZES[custom() ? 'big' : 'small'];
+    ({ HALF, TALL, SPEED, JUMP, GRAVITY, SCALE } = size); BIG = custom() ? 2.3 : 1;
+    cam.far = custom() ? 1200 : 200;
     held = 0; hotbar();
     if (custom()) customLevel(); else if (arena()) arenaLevel(); else level();
-    model = Avatar.build(look); model.scale.setScalar(.42); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
+    model = Avatar.build(look); model.scale.setScalar(SCALE); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
     Light.mark(scene);
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); showMenu(false); restart();
     model.rotation.y = Math.PI;
-    pitch = .4; dist = wanted = 11; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
+    if (custom()) startScripts(); else { scripts = null; $('obbyLog').replaceChildren(); }
+    pitch = .4; dist = wanted = 11 * BIG; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;
   }
   function close() {
     if (!running) return;
-    running = false; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; cancelAnimationFrame(frame); release(); disconnect(); $('obby').hidden = true;
+    running = false; if (scripts) scripts.stop(); scripts = null; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; cancelAnimationFrame(frame); release(); disconnect(); $('obby').hidden = true;
     model.userData.shut.dispose();
     scene.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     onExit();

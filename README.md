@@ -21,3 +21,12 @@ Items are listed in `items.js` and drawn in `public/avatar.js`. Admins make item
 
 ## CoreX studio
 The studio lives in `public/studio/`. Its Windows app is `public/download/CoreX.exe` (source in `studio-app/`).
+
+## CoreX scripts
+Scripts are written in Lua and run on each player's computer (nothing is synced between players yet).
+Script, LocalScript (has `game.Players.LocalPlayer`) and ModuleScript (`require`).
+- Parts: `workspace.Name`, `Position`, `Size`, `Rotation`, `Color`, `Material`, `Transparency`, `CanCollide`, `Touched`, `:Destroy()`
+- Lights: `Brightness`, `Range`, `Enabled`
+- Player: `hit.Parent:FindFirstChild("Humanoid")`, then `WalkSpeed`, `JumpPower`, `Health`, `:TakeDamage(n)`
+- Also: `Vector3.new`, `Color3.fromRGB`, `task.wait`, `task.spawn`, `RunService.Heartbeat`, `print`
+Luau extras such as `+=` and type annotations don't work, and there is no `Instance.new` yet.

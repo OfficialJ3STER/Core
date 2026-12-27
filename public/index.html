@@ -149,6 +149,8 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 .game.made i::before,.gamePage.made i::before{left:20%;top:38%;width:26%;height:30%;background:#d94b3d}
 .game.made i::after,.gamePage.made i::after{left:54%;top:48%;width:28%;height:20%;background:#ffb020}
 #obbyWin h2{margin-bottom:8px}
+#obbyLog{position:absolute;left:8px;top:64px;max-width:min(460px,70vw);max-height:40%;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;font:12px Consolas,monospace;color:#fff;pointer-events:none;white-space:pre-wrap}
+#obbyLog div{background:#000a;padding:2px 6px}#obbyLog .error{color:#ff9a9a}#obbyLog .warn{color:#ffd27a}
 @media(hover:hover) and (pointer:fine){#obbyStick,#obbyJump{display:none}}
 #app{min-height:100vh;display:flex;flex-direction:column}
 .shell{flex:1;align-items:stretch}
@@ -163,6 +165,20 @@ h1 img.check{width:24px;height:24px}
 .tabs .btn[aria-pressed="true"]{background:var(--go)}
 .card .lim{color:#e0a100;font-weight:700}
 header nav a{color:inherit;text-decoration:none}
+.banner{background:radial-gradient(circle at 50% 35%,#3a3f4b,#17181c);border-radius:10px;display:flex;justify-content:center}
+.banner canvas{width:240px;height:304px;touch-action:none;cursor:grab}
+.phead{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:-34px;padding:0 12px;position:relative}
+.face{position:relative;width:110px;height:110px}
+.face>img{width:110px;height:110px;border-radius:50%;background:#2b2e36;border:4px solid var(--bg)}
+#pWearing>.empty,#pGames>.empty{grid-column:1/-1}
+#pDot .dot{position:absolute;right:8px;bottom:8px;width:18px;height:18px;margin:0;border:3px solid var(--bg);box-sizing:content-box}
+.who{flex:1;min-width:160px;padding-top:30px}.who h1{margin:0}.who span{color:var(--muted);font-size:14px}
+.pbtns{display:flex;gap:8px;padding-top:30px}.pbtns .btn{margin:0;padding:9px 22px}
+.pills{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.pill{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:7px 14px}
+.aboutBox{background:var(--panel);padding:14px;border-radius:6px;font-size:14px}
+.aboutBox p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.aboutBox textarea{width:100%;font:inherit;margin-bottom:8px}
+.theirs{flex-basis:100%}.owned{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -212,19 +228,27 @@ header nav a{color:inherit;text-decoration:none}
 </div>
 <div id="friendsView" hidden>
 <h1>Friends</h1>
-<form id="addForm"><input id="addName" placeholder="Enter a username" aria-label="Friend's username" maxlength="20" required><button class="btn">Add friend</button></form>
+<form id="addForm"><input id="addName" placeholder="Enter a username" aria-label="Friend's username" maxlength="20" required><button class="btn">Add friend</button><button type="button" class="btn alt" id="seeProfile">View profile</button></form>
 <div id="lists"></div>
 </div>
 <div id="profileView" hidden>
-<h1 id="pName"></h1>
-<div class="studio"><canvas id="pModel" width="300" height="380" tabindex="0" role="img" aria-label="3D avatar. Drag or use arrow keys to turn it."></canvas>
-<div class="about"><p id="pStats"></p><h2>About</h2><p id="pBio"></p>
-<form id="bioForm"><textarea id="bio" maxlength="200" rows="4" aria-label="About me" placeholder="Write something about yourself. Your friends can see it."></textarea><button class="btn">Save</button></form></div></div>
+<div class="banner"><canvas id="pModel" width="300" height="380" tabindex="0" role="img" aria-label="3D avatar. Drag or use arrow keys to turn it."></canvas></div>
+<div class="phead"><span class="face"><img id="pFace" alt=""><span id="pDot"></span></span>
+<div class="who"><h1 id="pName"></h1><span id="pHandle"></span></div><div class="pbtns" id="pButtons"></div></div>
+<div class="pills" id="pStats"></div>
+<div id="pBody">
+<div class="head"><h2 id="pValue">Currently wearing</h2></div><div class="shelf" id="pWearing"></div>
+<div class="head"><h2>Games</h2></div><div class="shelf" id="pGames"></div>
+<div class="head"><h2>About</h2></div><div class="aboutBox"><p id="pBio"></p>
+<form id="bioForm"><textarea id="bio" maxlength="200" rows="4" aria-label="About me" placeholder="Write something about yourself. Your friends can see it."></textarea><button class="btn">Save</button></form></div>
+</div>
 </div>
 <div id="adminView" hidden>
 <h1>Admin</h1>
 <div class="head"><h2>Limited items</h2></div>
 <form id="limForm" class="row set"><select id="limItem" aria-label="Item"></select><input id="limStock" type="number" min="1" placeholder="Copies to sell" aria-label="Copies to sell" required><input id="limPrice" type="number" min="1" placeholder="Price" aria-label="Price in Corium" required><button class="btn">Make limited</button><button type="button" class="btn alt" id="limOff">Make normal</button></form>
+<div class="head"><h2>Sell or take off sale</h2></div>
+<form id="offForm" class="row set"><select id="offItem" aria-label="Item to change"></select><button class="btn">Take off sale</button><button type="button" class="btn alt" id="offBack">Put on sale</button></form>
 <div class="head"><h2>Players</h2></div>
 <form id="findForm" class="row set"><input id="find" placeholder="Search players" aria-label="Search players" maxlength="20"><button class="btn">Search</button></form>
 <div id="players"></div>
@@ -264,6 +288,7 @@ header nav a{color:inherit;text-decoration:none}
 <button id="obbyAttack" hidden>Attack</button>
 <div id="obbyHotbar" role="toolbar" aria-label="Tools"></div>
 <div id="obbyAim" hidden></div>
+<div id="obbyLog" role="log"></div>
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div><h2>Players</h2><ul id="obbyPlayers"></ul>
 <p><button class="btn alt" id="obbyShiftSetting"></button></p><button class="btn" id="obbyResume">Resume</button><button class="btn" id="obbyReset">Reset</button><button class="btn alt" id="obbyLeave">Leave</button></div></div>
 <div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
@@ -272,6 +297,8 @@ header nav a{color:inherit;text-decoration:none}
 <script src="avatar.js"></script>
 <script src="parts.js"></script>
 <script src="light.js"></script>
+<script src="vendor/fengari.js"></script>
+<script src="scripts.js"></script>
 <script src="obby.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -299,7 +326,7 @@ function list(title,names,buttons,empty){
   if(!names.length)s.append(el('p','empty',empty));
   for(const n of names){
     const row=el('div','row'),who=el('strong','',n);
-    if(data.friends.includes(n)){const v=el('button','link',n);v.onclick=()=>openProfile(n);who.replaceChildren(v)}
+    const v=el('button','link',n);v.onclick=()=>openProfile(n);who.replaceChildren(v);
     if(isVerified(n))who.append(check());
     const s2=data.status&&data.status[n];
     if(s2){who.prepend(dot(s2));who.append(el('small','',STATUS[s2]))}
@@ -343,16 +370,43 @@ function signedIn(d){
 let me={};
 const pViewer=Avatar.viewer($('pModel'));let asked="";
 async function openProfile(name){
-  view="profile";asked=name;if(location.hash)history.replaceState(null,'',location.pathname);$('status').textContent="";$('profileView').dataset.ready="";render();scrollTo(0,0);
-  $('pName').textContent=name;$('pStats').textContent=$('pBio').textContent="";$('bioForm').hidden=true;
+  view="profile";asked=name;if(location.hash)history.replaceState(null,'',location.pathname);$('status').textContent="";render();scrollTo(0,0);
+  $('pName').textContent=name;$('pHandle').textContent='';$('pDot').replaceChildren();$('pFace').removeAttribute('src');
+  ['pButtons','pStats','pWearing','pGames'].forEach(id=>$(id).replaceChildren());$('pBio').textContent="";$('bioForm').hidden=true;$('pBody').hidden=true;
   try{
     const p=await api('/api/users/'+encodeURIComponent(name));
     if(asked!==name)return;
-    $('pName').textContent=p.username;if(p.status)$('pName').prepend(dot(p.status));if(p.verified)$('pName').append(check());if(p.admin)$('pName').append(adminIcon());pViewer.set(p.look);
-    $('pStats').textContent=`Friends: ${p.friends} · Joined ${new Date(p.joined).toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}`;
-    $('pBio').textContent=p.mine?"":p.bio||"Nothing here yet.";$('bio').value=p.bio;$('bioForm').hidden=!p.mine;
+    $('pName').textContent=p.username;if(p.verified)$('pName').append(check());if(p.admin)$('pName').append(adminIcon());
+    $('pHandle').textContent='@'+p.username+(p.status?' · '+STATUS[p.status]:'');
+    if(p.status)$('pDot').append(dot(p.status));
+    $('pFace').src=Avatar.picture(p.look);$('pFace').alt=p.username+"'s face";pViewer.set(p.look);
+    const button=(label,cls,run)=>{const b=el('button','btn '+cls,label);b.onclick=run;$('pButtons').append(b);return b};
+    const friend=method=>async()=>{if(await act(p.username,method))openProfile(p.username)};
+    if(p.relation==='self'){button('Edit avatar','',()=>document.querySelector('[data-v=avatar]').click())}
+    if(p.relation==='none'&&p.canAdd)button('Add friend','',friend('POST'));
+    if(p.relation==='none'&&!p.canAdd)button('Not taking requests','alt',()=>{}).disabled=true;
+    if(p.relation==='outgoing')button('Cancel request','alt',friend('DELETE'));
+    if(p.relation==='incoming'){button('Accept request','',friend('POST'));button('Decline','alt',friend('DELETE'))}
+    if(p.relation==='friend'){const b=button('Unfriend','alt',()=>{if(b.textContent==='Unfriend'){b.textContent='Click again to unfriend';return}friend('DELETE')()})}
+    const pill=(n,label)=>{const s=el('span','pill'),b=el('b','',String(n));s.append(b,' '+label);return s};
+    $('pStats').append(pill(p.friends,p.friends===1?'Friend':'Friends'),pill(p.items,p.items===1?'Item':'Items'),pill(p.games.length,p.games.length===1?'Game':'Games'),
+      el('span','pill','Joined '+new Date(p.joined).toLocaleDateString(undefined,{month:'long',year:'numeric'})));
+    const total=p.wearing.reduce((n,i)=>n+i.price,0);
+    $('pValue').textContent=`Currently wearing · Total value ◆ ${total.toLocaleString()}`;
+    $('pWearing').replaceChildren(...(p.wearing.length?p.wearing.map(it=>{
+      const card=el('div','card'),img=el('img','pic');img.alt='';
+      img.src=Avatar.picture({[it.slot]:it.id},it.slot==='shirt'||it.slot==='pants'?'front':it.slot==='back'?'back':undefined);
+      card.append(img,el('b','',it.name),el('span','',`◆ ${it.price.toLocaleString()}`));
+      if(it.limited)card.append(el('span','lim',it.serial?`LIMITED #${it.serial}`:'LIMITED'));
+      return card}):[el('p','empty','Not wearing any items.')]));
+    $('pGames').replaceChildren(...(p.games.length?p.games.map(g=>{
+      const b=el('button','card game made');b.append(el('i'),el('b','',g.name));
+      b.onclick=async()=>{await loadGames();location.hash='#/games/'+g.id};return b}):[el('p','empty','No published games yet.')]));
+    $('pBio').textContent=p.relation==='self'?"":p.bio===null?"Only friends can read this.":p.bio||"Nothing here yet.";
+    $('bio').value=p.bio||'';$('bioForm').hidden=p.relation!=='self';$('pBody').hidden=false;
   }catch(e){$('status').textContent=e.message}
 }
+$('seeProfile').onclick=()=>{const n=$('addName').value.trim();if(n)openProfile(n);else $('addName').focus()};
 async function loadPlayers(){
   try{
     const {users}=await api('/api/admin/users?q='+encodeURIComponent($('find').value.trim()));
@@ -371,6 +425,9 @@ async function loadPlayers(){
       const ver=el('button','btn alt',u.verified?'Unverify':'Verify');
       ver.onclick=async()=>{if(await save(`/api/admin/users/${encodeURIComponent(u.username)}/verify`,'POST',{verified:!u.verified},'Saved.')){loadPlayers();if(u.username===user)openShop(true)}};
       row.append(ver);
+      const theirs=el('div','theirs'),see=el('button','btn alt','Items');theirs.hidden=true;
+      see.onclick=()=>{theirs.hidden=!theirs.hidden;if(!theirs.hidden)showItems(u.username,theirs)};
+      row.append(see,theirs);
       if(!u.admin)for(const [label,action,show] of [["Clear about","clearbio",u.bio],[u.banned?"Unban":"Ban",u.banned?"unban":"ban",true]]){
         if(!show)continue;const b=el('button','btn alt',label);
         b.onclick=async()=>{if(await save(`/api/admin/users/${encodeURIComponent(u.username)}/${action}`,'POST',{},label+": done."))loadPlayers()};row.append(b)}
@@ -419,9 +476,9 @@ function loadShop(){
   $('items').replaceChildren(...Object.entries(shop.items).filter(([,it])=>it.slot===tab).map(([id,it])=>{
     const card=el('div','card'),img=el('img','pic');img.alt="";
     img.src=Avatar.picture({...me.look,...me.wear,hat:me.hat,[it.slot]:id},it.slot==='shirt'||it.slot==='pants'?'front':it.slot==='back'?'back':undefined);
-    const mine=shop.owned.includes(id),on=wearing(it.slot)===id,out=it.limited&&!it.left&&!mine;
-    const info=mine?(shop.serials[id]?`Owned · #${shop.serials[id]}`:"Owned"):`◆ ${it.price.toLocaleString()} Corium`;
-    const b=el('button','btn',on?"Take off":mine?"Wear":out?"Sold out":"Buy");b.disabled=out;
+    const mine=shop.owned.includes(id),on=wearing(it.slot)===id,off=it.offsale&&!mine,out=off||(it.limited&&!it.left&&!mine);
+    const info=mine?(shop.serials[id]?`Owned · #${shop.serials[id]}`:"Owned"):off?"Off sale":`◆ ${it.price.toLocaleString()} Corium`;
+    const b=el('button','btn',on?"Take off":mine?"Wear":off?"Off sale":out?"Sold out":"Buy");b.disabled=out;
     b.onclick=async()=>{
       b.disabled=true;
       const d=mine?await save('/api/wear','PUT',{slot:it.slot,item:on?null:id},on?"Taken off.":"Wearing it."):await save('/api/shop/'+id,'POST',{price:it.price},`You bought the ${it.name}.`);
@@ -437,11 +494,29 @@ async function loadItems(){
     const {items}=await api('/api/shop'),pick=$('limItem'),old=pick.value;
     pick.replaceChildren(...Object.entries(items).map(([id,it])=>{const o=el('option','',it.name+(it.limited?` (limited, ${it.left} left)`:""));o.value=id;return o}));
     if(old)pick.value=old;
+    const off=$('offItem'),was=off.value;
+    off.replaceChildren(...Object.entries(items).map(([id,it])=>{const o=el('option','',it.name+(it.offsale?" (off sale)":""));o.value=id;return o}));
+    if(was)off.value=was;
   }catch(e){$('status').textContent=e.message}
 }
 $('limForm').onsubmit=async e=>{e.preventDefault();
   if(await save('/api/admin/limited/'+$('limItem').value,'PUT',{stock:Number($('limStock').value),price:Number($('limPrice').value)},"Item is now limited."))loadItems()};
 $('limOff').onclick=async()=>{if(await save('/api/admin/limited/'+$('limItem').value,'DELETE',undefined,"Item is back to normal."))loadItems()};
+$('offForm').onsubmit=async e=>{e.preventDefault();if(await save('/api/admin/offsale/'+$('offItem').value,'PUT',undefined,"Item is off sale."))loadItems()};
+$('offBack').onclick=async()=>{if(await save('/api/admin/offsale/'+$('offItem').value,'DELETE',undefined,"Item is on sale."))loadItems()};
+async function showItems(name,box){
+  try{
+    const {items}=await api(`/api/admin/users/${encodeURIComponent(name)}/items`);
+    box.replaceChildren(...(items.length?items.map(it=>{
+      const line=el('div','owned'),b=el('button','btn alt','Take');
+      line.append(el('span','',it.name+(it.serial?` #${it.serial}`:'')),b);
+      b.onclick=async()=>{
+        if(b.textContent==='Take'){b.textContent='Click again to take';return}
+        if(await save(`/api/admin/users/${encodeURIComponent(name)}/items/${it.id}`,'DELETE',undefined,`Took ${it.name} from ${name}.`)){showItems(name,box);if(name===user)openShop(true)}
+      };
+      return line}):[el('p','empty',"They don't own any items.")]));
+  }catch(e){$('status').textContent=e.message}
+}
 $('daily').onclick=async()=>{const d=await save('/api/daily','POST',{},"Corium claimed.");if(d)applyMe(d)};
 $('findForm').onsubmit=e=>{e.preventDefault();loadPlayers()};
 $('bioForm').onsubmit=e=>{e.preventDefault();save('/api/bio','PUT',{bio:$('bio').value},"Profile saved.")};

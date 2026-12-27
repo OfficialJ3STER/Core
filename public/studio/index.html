@@ -44,30 +44,65 @@ dialog::backdrop{background:#000a}
 dialog h2{margin:0 0 12px;font-size:17px}
 dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
 #testFrame{position:fixed;inset:0;width:100%;height:100%;border:0;z-index:30;background:#17181b}
-#editor{display:grid;grid-template:44px auto 1fr/1fr 270px}
+#editor{display:grid;grid-template:44px auto minmax(0,1fr)/minmax(0,1fr)}
 #tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 22px;background:#1d1e22;border-bottom:1px solid #33353b;padding:6px 10px}
 #tools span{display:flex;align-items:center;gap:4px}
 #tools button{padding:5px 10px;border-radius:4px;background:#2a2c31}
 #tools button[aria-pressed="true"]{background:#3a5f9e}
 #tools label{display:flex;align-items:center;gap:5px;margin-right:6px}
 #tools input{width:auto}
-#props input{padding:2px 5px;border-radius:3px}
+#props input,#props select{padding:2px 5px;border-radius:3px}
+#props select{width:100%;font:inherit;color:inherit;background:#101113;border:1px solid #3a3d43}
 #props input[type=color]{padding:0;height:24px}
 #props .three{display:flex;gap:3px;padding:3px 5px}
-#tree{max-height:45%;overflow:auto;flex:none}
 #bar{grid-column:1/-1;background:#222327;border-bottom:1px solid #33353b;display:flex;align-items:center;gap:18px;padding:0 12px}
 #bar strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#view{position:relative;min-width:0;min-height:0}
+#work{display:flex;min-height:0;min-width:0}
+#view{position:relative;flex:1;min-width:0;min-height:0}
 #view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none}
-#help{position:absolute;left:8px;bottom:8px;background:#000a;border-radius:4px;padding:5px 9px;pointer-events:none}
-#panels{background:#1d1e22;border-left:1px solid #33353b;display:flex;flex-direction:column;min-height:0;overflow:auto}
-#panels h3{margin:0;font-size:12px;background:#26272c;padding:7px 10px}
-#tree button{display:block;width:100%;text-align:left;padding:5px 10px 5px 26px}
-#tree button.root{padding-left:10px}
-#tree [aria-pressed="true"]{background:#3a5f9e}
-#props{display:grid;grid-template-columns:90px 1fr;gap:1px;background:#33353b}
-#props span{background:#1d1e22;padding:5px 10px;overflow-wrap:anywhere}
-@media(max-width:700px){#editor{grid-template-columns:1fr}#panels{display:none}#home{grid-template-columns:130px 1fr}}
+#help{position:absolute;left:8px;bottom:8px;right:8px;width:fit-content;background:#000a;border-radius:4px;padding:5px 9px;pointer-events:none}
+.dock{width:260px;flex:none;display:flex;flex-direction:column;min-height:0;background:#1d1e22}
+.dock:empty{width:0!important}
+.sizer{width:5px;flex:none;cursor:col-resize;background:#33353b}
+.panel{display:flex;flex-direction:column;min-height:0;background:#1d1e22;border-bottom:1px solid #33353b}
+.dock .panel{flex:1 1 0;min-height:90px}
+.dock .panel[data-panel="toolbox"]{flex-grow:3}
+.panel h3{margin:0;font-size:12px;background:#26272c;padding:7px 10px;cursor:grab;touch-action:none;flex:none}
+.panel h3::before{content:"⠿ ";color:#777b83}
+.panel>div{overflow:auto;flex:1;min-height:0}
+.panel.float{position:fixed;z-index:10;border:1px solid #4a4d55;border-radius:6px;overflow:hidden;box-shadow:0 8px 30px #000a;resize:both;min-width:180px;min-height:110px;max-width:96vw;max-height:90vh}
+.panel.dragging{opacity:.8;cursor:grabbing}
+.dock.over{outline:2px dashed #ff8a3d;outline-offset:-3px}
+.edgeHint{position:fixed;top:90px;bottom:0;width:110px;background:#ff8a3d22;border:2px dashed #ff8a3d;z-index:9;pointer-events:none}
+#tree .row{display:flex;align-items:center}
+#tree .row:hover{background:#2b2d33}
+#tree .row[aria-selected="true"]{background:#3a5f9e}
+#tree .name{flex:1;min-width:0;text-align:left;padding:4px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tree .plus{visibility:hidden;width:18px;height:18px;margin-right:6px;border-radius:4px;background:#4a4d55;line-height:16px;font-size:15px;flex:none}
+#tree .row:hover .plus,#tree .plus:focus-visible,#tree .row[aria-selected="true"] .plus{visibility:visible}
+#tree .plus:hover{background:#ff8a3d;color:#1b1206}
+@media(hover:none){#tree .plus{visibility:visible}}
+#insert{position:fixed;z-index:20;width:200px;max-height:min(420px,80vh);display:flex;flex-direction:column;gap:6px;background:#26272c;border:1px solid #4a4d55;border-radius:8px;padding:8px;box-shadow:0 10px 30px #000b}
+#insert input{padding:5px 8px}
+#insert div{overflow:auto}
+#insert div button{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:4px}
+#insert div button:hover{background:#3a5f9e}
+#band{position:absolute;border:1px solid #4da3ff;background:#4da3ff33;pointer-events:none;z-index:2}
+#props{display:grid;grid-template-columns:90px 1fr;grid-auto-rows:min-content;gap:1px;align-content:start}
+#props span{background:#1d1e22;padding:5px 10px;overflow-wrap:anywhere;box-shadow:0 0 0 1px #33353b}
+#toolbox{padding:8px}
+#toolbox h4{margin:4px 0 6px;font-size:11px;color:#989ba3;text-transform:uppercase}
+#toolbox div{display:grid;grid-template-columns:repeat(auto-fill,minmax(95px,1fr));gap:5px;margin-bottom:8px}
+#toolbox button{background:#2a2c31;border-radius:4px;padding:8px 6px;text-align:left}
+#toolbox button:hover{background:#383b42}
+#output{font:12px Consolas,monospace;padding:4px 8px;user-select:text;white-space:pre-wrap}
+#output .error{color:#ff8080}#output .warn{color:#ffc466}
+#code{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;background:#141518}
+#codeBar{display:flex;gap:14px;align-items:center;padding:7px 12px;background:#26272c}
+#codeError{flex:1;color:#ff8080;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#codeClose{background:#3a5f9e;border-radius:4px;padding:4px 12px}
+#source{flex:1;width:100%;resize:none;border:0;outline:0;background:#141518;color:#e6e7ea;padding:10px 14px;font:14px/1.5 Consolas,"Courier New",monospace;white-space:pre;tab-size:2;user-select:text}
+@media(max-width:700px){.dock,.sizer{display:none}#home{grid-template-columns:130px 1fr}}
 </style>
 </head>
 <body>
@@ -100,18 +135,30 @@ dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
 <header id="bar"><button id="back">◂ Projects</button><strong id="title"></strong><span id="state" role="status"></span><button id="save">Save</button><button id="test">▶ Test</button><button id="publish" class="primary">Publish</button><button id="unpublish" hidden>Unpublish</button></header>
 <div id="tools">
 <span><button data-mode="select" title="Select (1)">Select</button><button data-mode="translate" title="Move (2)">Move</button><button data-mode="scale" title="Resize (3)">Resize</button><button data-mode="rotate" title="Rotate (4)">Rotate</button></span>
-<span><button data-add="block">＋ Block</button><button data-add="ball">＋ Ball</button><button data-add="cylinder">＋ Cylinder</button><button data-add="wedge">＋ Wedge</button></span>
 <span><button id="dup" title="Ctrl+D">Duplicate</button><button id="remove" title="Delete key">Delete</button><button id="undo" title="Ctrl+Z">Undo</button></span>
-<span><label><input type="checkbox" id="snap" checked> Snap</label><button id="focus" title="F">Focus</button><button id="reset">Reset camera</button></span></div>
+<span><label><input type="checkbox" id="snap" checked> Snap</label><button id="focus" title="F">Focus</button><button id="reset">Reset camera</button><button id="resetLayout">Reset panels</button></span></div>
+<div id="work">
+<aside class="dock" id="dockLeft" aria-label="Left panels"></aside><div class="sizer" data-side="left"></div>
 <div id="view"><canvas id="canvas" tabindex="0" aria-label="3D viewport"></canvas>
-<div id="help">Right-drag: look · 1-4: tools · WASD: move · Q/E: down/up · Shift: faster · Scroll: zoom · Middle-drag: pan</div></div>
-<aside id="panels"><h3>Explorer</h3><div id="tree"></div><h3>Properties</h3><div id="props"></div></aside>
+<div id="help">Drag: box select · Ctrl/Shift+click: select more · Right-drag: look · 1-4: tools · WASD: move · Q/E: down/up · Scroll: zoom · Drag panel titles to move them · Double-click a script to edit</div>
+<div id="band" hidden></div>
+<div id="code" hidden><div id="codeBar"><strong id="codeName"></strong><span id="codeError" role="status"></span><button id="codeClose">Done</button></div>
+<textarea id="source" spellcheck="false" aria-label="Script code" maxlength="20000"></textarea></div></div>
+<div class="sizer" data-side="right"></div><aside class="dock" id="dockRight" aria-label="Right panels"></aside>
 </div>
+<section class="panel" data-panel="toolbox"><h3>Toolbox</h3><div id="toolbox"><h4>Parts</h4><div><button data-add="block">◼ Block</button><button data-add="ball">● Ball</button><button data-add="cylinder">▮ Cylinder</button><button data-add="wedge">◢ Wedge</button><button data-add="spawn">⬢ Spawn</button></div><h4>Lights</h4><div><button data-add="pointlight">💡 Point light</button><button data-add="spotlight">🔦 Spotlight</button></div><h4>Scripts</h4><div><button data-script="script">📜 Script</button><button data-script="localscript">📘 LocalScript</button><button data-script="modulescript">📦 ModuleScript</button></div></div></section>
+<section class="panel" data-panel="explorer"><h3>Explorer</h3><div id="tree"></div></section>
+<section class="panel" data-panel="properties"><h3>Properties</h3><div id="props"></div></section>
+<section class="panel" data-panel="output"><h3>Output</h3><div id="output" role="log"></div></section>
+</div>
+<div id="insert" role="menu" hidden></div>
 <iframe id="testFrame" title="Test your game" allow="fullscreen" hidden></iframe>
 <script src="../vendor/three.min.js"></script>
 <script src="../vendor/transform.js"></script>
 <script src="../parts.js"></script>
 <script src="../light.js"></script>
+<script src="../vendor/fengari.js"></script>
+<script src="layout.js"></script>
 <script src="editor.js"></script>
 <script src="studio.js"></script>
 </body>

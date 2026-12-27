@@ -80,7 +80,8 @@ const Avatar = (() => {
       add(new THREE.ConeGeometry(.46, 1, 20), '#3b3fa8', 0, 4.6, 0);
       add(new THREE.OctahedronGeometry(.12), '#ffd84d', 0, 4.5, .34);
     } else if (name === 'halo') {
-      add(new THREE.TorusGeometry(.44, .06, 8, 32), '#ffe566', 0, 4.48, 0).rotation.x = Math.PI / 2;
+      // turn the shape itself: poses reset a part's rotation
+      add(new THREE.TorusGeometry(.44, .07, 12, 40).rotateX(Math.PI / 2), '#ffe566', 0, 4.5, 0);
     } else if (name === 'cap') {
       add(cyl(.38, .48, .3), '#d94b3d', 0, 4.1, 0);
       add(new THREE.BoxGeometry(.64, .07, .4), '#d94b3d', 0, 3.98, .58);
@@ -150,44 +151,55 @@ const Avatar = (() => {
     });
   }
 
-  // One feathered wing, painted with its root at the right edge
-  function wingTexture() {
-    const c = document.createElement('canvas'); c.width = c.height = 512;
-    const x = c.getContext('2d');
+  // One wing built from real feathers, layered and curved. The root is at x = 0.
+  function wingGeometry() {
     let seed = 7;
     const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-    // the top edge: up from the back to a rounded shoulder, then down to the outer end
+    // the outline is measured on a 512 square, root at the right edge
+    const at = (px, py) => [(px / 512 - .5) * 3 - 1.44, (.5 - py / 512) * 3 - .09];
+    const unit = 3 / 512;
     const curve = (p0, p1, p2, t) => (1 - t) * (1 - t) * p0 + 2 * (1 - t) * t * p1 + t * t * p2;
     const edge = t => t < .45
       ? [curve(500, 440, 340, t / .45), curve(225, 60, 55, t / .45)]
       : [curve(340, 180, 105, (t - .45) / .55), curve(55, 48, 250, (t - .45) / .55)];
-    function feather(a, b, angle, len, wide, shade) {
-      x.save(); x.translate(a, b); x.rotate(angle);
-      const g = x.createLinearGradient(0, -wide, 0, wide);
-      g.addColorStop(0, '#ffffff'); g.addColorStop(1, shade);
-      x.fillStyle = g; x.strokeStyle = '#b9bec8'; x.lineWidth = 1.5;
-      x.beginPath(); x.moveTo(0, -wide * .5);
-      x.bezierCurveTo(len * .35, -wide, len * .85, -wide * .7, len, 0);
-      x.bezierCurveTo(len * .8, wide * .9, len * .3, wide, 0, wide * .5);
-      x.closePath(); x.fill(); x.stroke();
-      x.beginPath(); x.moveTo(4, 0); x.quadraticCurveTo(len * .5, wide * .12, len * .9, 0); x.stroke();
-      x.restore();
+    const positions = [], colors = [];
+    function put(geo, color) {
+      const g = geo.index ? geo.toNonIndexed() : geo, p = g.attributes.position, c = new THREE.Color(color);
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        positions.push(x, p.getY(i), p.getZ(i) - .075 * x * x); // the tips sweep back
+        colors.push(c.r, c.g, c.b);
+      }
+      g.dispose();
     }
-    // rows from the back to the front: long flight feathers, then shorter fluffy ones
-    [[20, 150, 130, 17, '#cfd3db', 6], [24, 100, 60, 17, '#dde0e6', 0], [30, 60, 30, 15, '#e6e8ed', -4], [34, 34, 14, 12, '#eceef2', -8]]
-      .forEach(([count, base, extra, wide, shade, drop]) => {
+    function feather(px, py, angle, len, wide, depth, color) {
+      const L = len * unit, W = wide * unit, s = new THREE.Shape();
+      s.moveTo(0, -W * .5);
+      s.bezierCurveTo(L * .35, -W, L * .85, -W * .7, L, 0);
+      s.bezierCurveTo(L * .8, W * .9, L * .3, W, 0, W * .5);
+      const g = new THREE.ExtrudeGeometry(s, { depth: .025, bevelEnabled: true, bevelThickness: .018, bevelSize: .012, bevelSegments: 1, curveSegments: 6 });
+      g.rotateY(.09); // overlap like shingles
+      g.rotateZ(-angle);
+      const [x, y] = at(px, py);
+      g.translate(x, y, depth + rand() * .012);
+      put(g, color);
+    }
+    // long flight feathers in front of the body, then shorter fluffy rows stacked behind them
+    [[18, 150, 130, 19, '#c9ced9', 6, 0], [20, 100, 60, 19, '#dde0e8', 0, -.065], [24, 60, 30, 17, '#eceef4', -4, -.125], [26, 34, 14, 14, '#fbfcff', -8, -.175]]
+      .forEach(([count, base, extra, wide, color, drop, depth]) => {
         for (let i = count; i >= 0; i--) {
           const t = i / count, [a, b] = edge(t * .97);
-          const angle = 1.45 + t * .75 + (rand() - .5) * .16; // inner ones hang down, outer ones sweep out
-          const len = base + extra * Math.sin(Math.min(1, t * 1.25) * Math.PI / 2) + rand() * 18;
-          feather(a, b + drop + 8, angle, len, wide, shade);
+          const angle = 1.45 + t * .75 + (rand() - .5) * .14;
+          feather(a, b + drop + 8, angle, base + extra * Math.sin(Math.min(1, t * 1.25) * Math.PI / 2) + rand() * 18, wide, depth, color);
         }
       });
-    for (let i = 0; i < 90; i++) {
-      const [a, b] = edge(rand() * .95);
-      feather(a, b + rand() * 26, 1.5 + rand() * .8, 24 + rand() * 20, 9, '#eef0f4');
-    }
-    return new THREE.CanvasTexture(c);
+    // a rounded bone along the top
+    const spine = new THREE.CatmullRomCurve3([0, .12, .28, .45, .62, .8, .95].map(t => { const [a, b] = edge(t), [x, y] = at(a, b + 14); return new THREE.Vector3(x, y, -.1); }));
+    put(new THREE.TubeGeometry(spine, 30, .085, 8), '#ffffff');
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    return g;
   }
 
   function backItem(name, add) {
@@ -195,18 +207,21 @@ const Avatar = (() => {
     if (name === 'backpack') {
       box(1.05, 1.1, .45, '#d9822b', 0, 2.45, -.62); box(.75, .45, .12, '#a85f18', 0, 2.2, -.9);
     } else if (name === 'cape') {
-      box(1.5, 2.3, .08, '#c0263b', 0, 1.98, -.55).rotation.x = .12;
+      box(1.5, 2.3, .08, '#c0263b', 0, 1.98, -.55).geometry.rotateX(.12);
     } else if (name === 'sword') {
       const tilt = m => { m.rotation.z = -.7; };
       tilt(box(.2, 1.9, .1, '#cfd8dc', 0, 2.3, -.52)); tilt(box(.62, .14, .16, '#ffb020', .65, 3.07, -.52)); tilt(box(.15, .45, .14, '#5b3a22', .84, 3.29, -.52));
     } else if (name === 'wings') {
+      const wing = wingGeometry();
       [1, -1].forEach(side => {
-        const m = add(new THREE.PlaneGeometry(3, 3), '#fff', side * -.06, 3.05, -.52);
         // shape the geometry itself, because poses reset a part's rotation
-        m.geometry.translate(-1.44, -.09, 0); m.geometry.scale(side, 1, 1); m.geometry.rotateY(-side * .28);
+        const geo = wing.clone().scale(side, 1, 1).rotateY(-side * .38);
+        geo.computeVertexNormals();
+        const m = add(geo, '#ffffff', side * -.06, 3.05, -.6);
         m.material.dispose();
-        m.material = new THREE.MeshBasicMaterial({ map: wingTexture(), alphaTest: .4, side: THREE.DoubleSide });
+        m.material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, side: THREE.DoubleSide, emissive: '#3a3d46' });
       });
+      wing.dispose();
     }
   }
 
@@ -327,6 +342,7 @@ const Avatar = (() => {
     catch (e) { return { set() {} }; }
     r.setSize(300, 380, false);
     const cam = camera(300 / 380);
+    cam.position.set(0, 2.75, 10.8); cam.lookAt(0, 2.2, 0); // room for tall hats
     const draw = () => { if (view) { view.model.rotation.y = angle; r.render(view.s, cam); } };
     canvas.onpointerdown = e => { from = e.clientX; canvas.setPointerCapture(e.pointerId); };
     canvas.onpointermove = e => { if (from !== null) { angle += (e.clientX - from) * .012; from = e.clientX; draw(); } };
