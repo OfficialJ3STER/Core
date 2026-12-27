@@ -333,7 +333,7 @@ app.post('/api/projects', signedIn(async (req, res, me) => {
   if (!r.rowCount) return res.status(409).json({ error: 'You can have up to 50 projects. Delete one first.' });
   res.json(r.rows[0]);
 }));
-const SHAPES = ['block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight', 'lighting'];
+const SHAPES = ['terrain', 'block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight', 'lighting'];
 const SCRIPTS = ['script', 'localscript', 'modulescript'];
 const projectId = req => { const id = Number(req.params.id); return Number.isInteger(id) && id > 0 && id < 2147483647 ? id : 0; };
 // Keep only the fields we know, with sensible values

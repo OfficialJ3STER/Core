@@ -102,7 +102,13 @@ dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
 #codeBar{display:flex;gap:14px;align-items:center;padding:7px 12px;background:#26272c}
 #codeError{flex:1;color:#ff8080;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #codeClose{background:#3a5f9e;border-radius:4px;padding:4px 12px}
-#source{flex:1;width:100%;resize:none;border:0;outline:0;background:#141518;color:#e6e7ea;padding:10px 14px;font:14px/1.5 Consolas,"Courier New",monospace;white-space:pre;tab-size:2;user-select:text}
+#codeBox{position:relative;flex:1;min-height:0}
+#source,#paint{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;border-radius:0;padding:10px 14px;font:14px/1.5 Consolas,"Courier New",monospace;white-space:pre;tab-size:2;overflow:scroll;text-align:left}
+#source{resize:none;outline:0;background:transparent;color:transparent;caret-color:#fff;user-select:text;z-index:1}
+#paint{background:#141518;color:#e6e7ea}
+.k{color:#ff7b9c;font-weight:700}.g{color:#6fc3ff}.s{color:#a6da7a}.n{color:#ffc66d}.c{color:#7f848e}
+#hints{display:flex;gap:6px;flex-wrap:wrap;padding:6px 12px;background:#26272c}
+#hints button{background:#35373d;border-radius:4px;padding:3px 9px;font-family:Consolas,monospace}
 @media(max-width:700px){.dock,.sizer{display:none}#home{grid-template-columns:130px 1fr}}
 dialog label{display:grid;gap:4px;margin-bottom:8px}dialog select{font:inherit;color:inherit;background:#101113;padding:6px}
 #tree .drop{outline:1px dashed #ff8a3d}
@@ -145,7 +151,7 @@ dialog label{display:grid;gap:4px;margin-bottom:8px}dialog select{font:inherit;c
 <div id="view"><canvas id="canvas" tabindex="0" aria-label="3D viewport"></canvas>
 <div id="band" hidden></div>
 <div id="code" hidden><div id="codeBar"><strong id="codeName"></strong><span id="codeError" role="status"></span><button id="codeClose">Done</button></div>
-<textarea id="source" spellcheck="false" aria-label="Script code" maxlength="20000"></textarea></div></div>
+<div id="codeBox"><pre id="paint" aria-hidden="true"></pre><textarea id="source" spellcheck="false" aria-label="Script code" maxlength="20000"></textarea></div><div id="hints" hidden></div></div></div>
 <div class="sizer" data-side="right"></div><aside class="dock" id="dockRight" aria-label="Right panels"></aside>
 </div>
 <section class="panel" data-panel="toolbox"><h3>Toolbox</h3><div id="toolbox"><input id="tbName" maxlength="40" placeholder="Name" aria-label="Name for upload"><button id="tbUpload" class="primary">Upload selection</button><p id="tbNote" role="status"></p><input id="tbSearch" placeholder="Search Toolbox" aria-label="Search Toolbox"><ul id="tbList"></ul></div></section>

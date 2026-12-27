@@ -118,6 +118,7 @@ function input(type, value, label, change) {
 const svg = (body, color) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="${color}" aria-hidden="true" style="vertical-align:-2px;margin-right:4px">${body}</svg>`;
 const page = color => svg('<path d="M3 1h7l3 3v11H3z"/><path d="M5 7h6M5 10h6" stroke="#17181b" stroke-width="1.4"/>', color);
 const ICONS = {
+  terrain: svg('<path d="M0 14l5-9 3 5 2-3 6 7z"/>', '#6cc24a'),
   folder: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
   root: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
   block: svg('<path d="M8 1l6 3-6 3-6-3z"/><path d="M2 5l5.5 3v7L2 12zM14 5L8.500 8v7l5.500-3z" opacity=".65"/>', '#8fb8ff'),
@@ -194,7 +195,7 @@ function panels() {
     el('span', '', 'Shape'), el('span', '', d.shape));
 }
 // The Explorer: click selects, Ctrl or Shift click selects more, double-click opens a script, + inserts
-const TYPES = { folder: 'Folder', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
+const TYPES = { terrain: 'Terrain', folder: 'Folder', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
 let lastClick = { row: -1, at: 0 };
 $('tree').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -232,19 +233,48 @@ function check() {
   $('codeError').textContent = ok ? '' : to_jsstring(lua.lua_tostring(L, -1));
   lua.lua_close(L);
 }
+const KEYWORDS = 'and break do else elseif end false for function if in local nil not or repeat return then true until while'.split(' ');
+const NAMES_KNOWN = 'game workspace script require print task Vector3 Color3 Players LocalPlayer Character Humanoid FindFirstChild Touched Connect Position Size Rotation Color Material Transparency CanCollide Destroy Brightness Range Enabled WalkSpeed JumpPower Health TakeDamage Heartbeat RunService'.split(' ');
+function paint() {
+  const text = $('source').value + '\n', out = [];
+  const find = /(--\[\[[\s\S]*?(?:\]\]|$)|--.*)|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)/g;
+  let at = 0, m;
+  while ((m = find.exec(text))) {
+    const kind = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'n' : KEYWORDS.includes(m[4]) ? 'k' : NAMES_KNOWN.includes(m[4]) ? 'g' : '';
+    if (!kind) continue;
+    out.push(text.slice(at, m.index), el('span', kind, m[0])); at = find.lastIndex;
+  }
+  out.push(text.slice(at));
+  $('paint').replaceChildren(...out);
+  scrollPaint();
+}
+const scrollPaint = () => { $('paint').scrollTop = $('source').scrollTop; $('paint').scrollLeft = $('source').scrollLeft; };
+$('source').onscroll = scrollPaint;
+// keywords that finish the word being typed
+function hint() {
+  const s = $('source'), word = (s.value.slice(0, s.selectionStart).match(/[A-Za-z_]\w*$/) || [''])[0];
+  const found = word ? [...KEYWORDS, ...NAMES_KNOWN].filter(w => w !== word && w.toLowerCase().startsWith(word.toLowerCase())).slice(0, 8) : [];
+  $('hints').replaceChildren(...found.map(w => {
+    const b = el('button', '', w);
+    b.onmousedown = e => e.preventDefault();
+    b.onclick = () => { s.setSelectionRange(s.selectionStart - word.length, s.selectionStart); document.execCommand('insertText', false, w); };
+    return b;
+  }));
+  $('hints').hidden = !found.length;
+}
 function openCode(script) {
-  editing = script; $('codeName').textContent = script.name; $('source').value = script.source; $('code').hidden = false; check(); $('source').focus();
+  editing = script; $('codeName').textContent = script.name; $('source').value = script.source; $('code').hidden = false; $('hints').hidden = true; paint(); check(); $('source').focus();
 }
 function closeCode() {
   if (!editing) return;
   editing = null; $('code').hidden = true; Editor.commit(); $('canvas').focus();
 }
-$('source').oninput = () => { editing.source = $('source').value; check(); $('state').textContent = '● Unsaved changes'; };
+$('source').oninput = () => { editing.source = $('source').value; paint(); hint(); check(); $('state').textContent = '● Unsaved changes'; };
 $('source').onkeydown = e => {
   const s = e.target;
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); Editor.commit(); save(); }
   else if (e.code === 'Escape') closeCode();
-  else if (e.code === 'Tab' && !e.shiftKey) { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+  else if (e.code === 'Tab' && !e.shiftKey) { e.preventDefault(); if (!$('hints').hidden) return $('hints').firstChild.click(); document.execCommand('insertText', false, '  '); }
   else if (e.code === 'Enter') { // keep the indent
     const line = s.value.slice(s.value.lastIndexOf('\n', s.selectionStart - 1) + 1, s.selectionStart);
     e.preventDefault(); document.execCommand('insertText', false, '\n' + line.match(/^\s*/)[0] + (/(\bthen|\bdo|\)|\{)\s*$/.test(line) && !/\bend\b/.test(line) && /(then|do|function.*\)|\{)\s*$/.test(line) ? '  ' : ''));

@@ -77,6 +77,17 @@ const Parts = (() => {
       g.translate(0, 0, -.5); g.rotateY(-Math.PI / 2);
       return g;
     }
+    if (shape === 'terrain') { // rolling hills, flat in the middle where players start
+      const g = new THREE.PlaneGeometry(1, 1, 40, 40); g.rotateX(-Math.PI / 2);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), z = p.getZ(i), edge = Math.min(1, Math.max(0, (Math.hypot(x, z) - .12) * 4));
+        const h = .5 + .28 * Math.sin(x * 13 + 1) * Math.cos(z * 11) + .17 * Math.sin((x + z) * 27);
+        p.setY(i, .5 + edge * Math.max(0, h));
+      }
+      g.computeVertexNormals();
+      return g;
+    }
     return new THREE.BoxGeometry(1, 1, 1);
   }
 
@@ -121,7 +132,7 @@ const Parts = (() => {
   }
 
   function make(d) {
-    const mat = MATERIALS.includes(d.mat) ? d.mat : 'plastic';
+    const mat = MATERIALS.includes(d.mat) ? d.mat : d.shape === 'terrain' ? 'grass' : 'plastic';
     const m = new THREE.Mesh(geometry(d.shape), surface(d.shape, d.color, mat, d.grid));
     m.name = d.name;
     m.userData = { shape: d.shape, grid: !!d.grid, mat, noShadow: isLight(d.shape) || mat === 'neon' || mat === 'glass' };

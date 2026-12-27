@@ -33,7 +33,7 @@ const Editor = (() => {
     const d = (name, shape, color, pos, size, grid) => ({ name, shape, color, pos, size, rot: [0, 0, 0], grid });
     const list = [];
     if (template === 'baseplate') list.push(d('Baseplate', 'block', '#6d7077', [0, -1, 0], [256, 2, 256], true));
-    if (template === 'grass') list.push(d('Ground', 'block', '#5f9e47', [0, -1, 0], [256, 2, 256]));
+    if (template === 'grass') list.push(d('Terrain', 'terrain', '#5f9e47', [0, -8, 0], [256, 16, 256]));
     list.push(d('SpawnPoint', 'spawn', '#d7d9de', [0, .5, 0], [8, 1, 8]));
     return list;
   }
@@ -42,6 +42,8 @@ const Editor = (() => {
     const dark = list.some(d => d.shape === 'lighting' && d.mat === 'night');
     if (dark !== night) { night = dark; relight(); }
     list.forEach(d => {
+      // the old flat grass ground becomes terrain
+      if (d.shape === 'block' && d.name === 'Ground' && d.color === '#5f9e47') d = { ...d, shape: 'terrain', mat: 'grass', pos: [d.pos[0], d.pos[1] + d.size[1] / 2 - 8, d.pos[2]], size: [d.size[0], 16, d.size[2]] };
       if (d.shape === 'lighting') return;
       if (/script$/.test(d.shape)) globals.push({ name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
       else if (d.shape === 'folder') folders.push({ name: d.name, id: d.id, in: d.in || 'workspace' });
@@ -146,7 +148,7 @@ const Editor = (() => {
     const hit = ray.intersectObjects(seen())[0];
     return hit && hit.distance < 90 ? hit.point : cam.position.clone().addScaledVector(ray.ray.direction, 24);
   }
-  const NAMES = { block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight',
+  const NAMES = { terrain: 'Terrain', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight',
     script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
   // names are how scripts find things, so keep new ones different
   function unique(base) {
@@ -161,8 +163,8 @@ const Editor = (() => {
     if (parts.length >= 1000) return api.onNotice('A project can hold up to 1,000 parts.');
     if (light && lights() >= 16) return api.onNotice('A project can hold up to 16 lights.');
     const at = ahead();
-    const size = shape === 'pointlight' ? [1.5, 1.5, 1.5] : shape === 'spotlight' ? [2, 2, 2] : shape === 'spawn' ? [8, 1, 8] : [4, 4, 4];
-    const m = make({ name: unique(NAMES[shape]), shape, color: light ? '#ffd79a' : shape === 'spawn' ? '#d7d9de' : '#a3a7b0',
+    const size = shape === 'pointlight' ? [1.5, 1.5, 1.5] : shape === 'spotlight' ? [2, 2, 2] : shape === 'spawn' ? [8, 1, 8] : shape === 'terrain' ? [128, 16, 128] : [4, 4, 4];
+    const m = make({ name: unique(NAMES[shape]), shape, color: light ? '#ffd79a' : shape === 'terrain' ? '#5f9e47' : shape === 'spawn' ? '#d7d9de' : '#a3a7b0',
       pos: [Math.round(at.x), Math.round(at.y) + (light ? 8 : shape === 'spawn' ? 1 : 2), Math.round(at.z)], size, rot: [0, 0, 0] });
     m.userData.in = into; show(); select(m); commit();
   }
@@ -232,7 +234,7 @@ const Editor = (() => {
     }
     sel.forEach(m => {
       if (key === 'name') m.name = value.trim().slice(0, 40) || m.name;
-      if (key === 'color') m.material.color.set(value);
+      if (key === 'color') { m.material.color.set(value); Parts.retile(m); }
       if (key === 'pos') m.position.fromArray(value);
       if (key === 'size') { m.scale.fromArray(value.map(Math.abs)); Parts.retile(m); }
       if (key === 'rot') m.rotation.set(...value.map(n => THREE.MathUtils.degToRad(n % 360)));
@@ -342,7 +344,7 @@ const Editor = (() => {
   }
 
   // What the Explorer's + button offers in each place
-  const SHAPE_LIST = ['block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight'];
+  const SHAPE_LIST = ['terrain', 'block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight'];
   const SCRIPT_LIST = ['script', 'localscript', 'modulescript'];
   const ALL = ['folder', ...SHAPE_LIST, ...SCRIPT_LIST];
   function insert(type, into) {
