@@ -2,7 +2,7 @@
 const Obby = (() => {
   const $ = id => document.getElementById(id);
   const HALF = .45, TALL = 1.7, SPEED = 7, JUMP = 11, GRAVITY = 30, STEP = 1 / 120;
-  let renderer, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
+  let renderer, sun, level3 = null, floorY = -20, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
   let allowLock = true; // players can turn shift lock off in the menu
   try { allowLock = localStorage.getItem('core-shiftlock') !== '0'; } catch (e) {}
@@ -15,6 +15,50 @@ const Obby = (() => {
   }
   let game = 'sky-obby', walking = false, hp = 100, kills = 0, deaths = 0, swungAt = -9, myId = 0, note = '';
   const arena = () => game === 'sword-arena';
+  const custom = () => !!level3; // a game made in CoreX
+
+  // Collisions for any shape at any angle: the player is three balls stacked up,
+  // pushed out of the triangles of nearby parts.
+  const ball = new THREE.Vector3(), near = new THREE.Vector3(), push = new THREE.Vector3();
+  function customLevel() {
+    solids = []; hazards = []; movers = []; spinners = []; checks = [];
+    let spawn = new THREE.Vector3(0, 2, 0), lowest = 0;
+    for (const d of level3.parts) {
+      const m = Parts.make(d); scene.add(m); m.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(m), half = box.getSize(new THREE.Vector3()).multiplyScalar(.5);
+      const g = m.geometry, pos = g.attributes.position, index = g.index, tris = [];
+      const vert = i => new THREE.Vector3().fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(m.matrixWorld);
+      for (let i = 0; i < (index ? index.count : pos.count); i += 3) tris.push(new THREE.Triangle(vert(i), vert(i + 1), vert(i + 2)));
+      solids.push({ m, box, tris, w: half.x, h: half.y, d: half.z });
+      lowest = Math.min(lowest, box.min.y);
+      if (d.shape === 'spawn') spawn = new THREE.Vector3(m.position.x, box.max.y + .05, m.position.z);
+    }
+    floorY = lowest - 30;
+    checks.push({ b: null, spawn });
+    goal = {};
+  }
+  function collide() {
+    ground = null;
+    for (let pass = 0; pass < 2; pass++) for (const s of solids) {
+      const b = s.box;
+      if (p.x + HALF < b.min.x || p.x - HALF > b.max.x || p.z + HALF < b.min.z || p.z - HALF > b.max.z || p.y + TALL < b.min.y || p.y - .06 > b.max.y) continue;
+      for (const offset of [HALF, TALL / 2, TALL - HALF]) {
+        ball.set(p.x, p.y + offset, p.z);
+        for (const t of s.tris) {
+          t.closestPointToPoint(ball, near);
+          push.subVectors(ball, near);
+          const far = push.length();
+          // a touch below the feet still counts as standing
+          if (offset === HALF && far < HALF + .05 && push.y > far * .65 && v.y <= 0) ground = s;
+          if (far >= HALF || far < 1e-6) continue;
+          push.multiplyScalar((HALF - far) / far);
+          const up = push.y / (HALF - far);
+          if (up > .65) { p.y += (HALF - far) / up; ball.y += (HALF - far) / up; if (v.y < 0) v.y = 0; }
+          else { p.add(push); ball.add(push); if (up < -.65 && v.y > 0) v.y = 0; }
+        }
+      }
+    }
+  }
   const now = () => performance.now() / 1000;
 
   // Tools work like a hotbar: press the number to hold one, click to use it.
@@ -237,12 +281,13 @@ const Obby = (() => {
   }
   function restart() {
     stage = 0; falls = 0; time = 0; won = false;
-    checks.forEach((c, i) => c.b.m.material.color.set(i ? '#8a949c' : arena() ? '#6fae5a' : '#2bb24c'));
+    checks.forEach((c, i) => c.b && c.b.m.material.color.set(i ? '#8a949c' : arena() ? '#6fae5a' : '#2bb24c'));
     $('obbyWin').hidden = true; respawn(); hud();
   }
   const show = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
   const best = () => { try { return Number(localStorage.getItem(bestKey)) || 0; } catch (e) { return 0; } };
   function hud() {
+    if (custom()) { $('obbyInfo').textContent = `${level3.name} · ${online}`; return; }
     if (arena()) {
       $('obbyInfo').textContent = `Health ${hp} · KOs ${kills} · Deaths ${deaths} · ${online}` + (note ? ` · ${note}` : '');
       return;
@@ -282,8 +327,13 @@ const Obby = (() => {
     coyote = ground ? .1 : coyote - STEP; buffer -= STEP;
     if (buffer > 0 && coyote > 0) { v.y = JUMP; buffer = coyote = 0; }
     v.y -= GRAVITY * STEP;
-    move('x', v.x * STEP); move('z', v.z * STEP);
-    ground = null; move('y', v.y * STEP);
+    if (custom()) {
+      v.y = Math.max(v.y, -35);
+      p.addScaledVector(v, STEP); collide();
+    } else {
+      move('x', v.x * STEP); move('z', v.z * STEP);
+      ground = null; move('y', v.y * STEP);
+    }
 
     checks.forEach((c, i) => {
       if (ground === c.b && i > stage) { stage = i; c.b.m.material.color.set('#2bb24c'); }
@@ -294,7 +344,7 @@ const Obby = (() => {
       const along = dx * Math.cos(a) - dz * Math.sin(a), across = dx * Math.sin(a) + dz * Math.cos(a);
       return Math.abs(along) < bar.w + HALF * .7 && Math.abs(across) < bar.d + HALF * .7;
     });
-    if (hit || p.y < checks[stage].spawn.y - 8) die();
+    if (hit || p.y < (custom() ? floorY : checks[stage].spawn.y - 8)) die();
     else if (ground === goal) win();
   }
 
@@ -322,6 +372,7 @@ const Obby = (() => {
     removeOther(id);
     const m = Avatar.build(look); m.scale.setScalar(.42); m.add(nameTag(name, verified)); m.visible = false; scene.add(m);
     giveTools(m);
+    Light.mark(m);
     const o = { kills: 0, hp: 100, swungAt: -9 };
     if (arena()) {
       const c = document.createElement('canvas'); c.width = 128; c.height = 16;
@@ -338,6 +389,7 @@ const Obby = (() => {
   }
   function count() { online = `${others.size + 1} playing`; }
   function connect() {
+    if (level3 && level3.test) { online = 'Test mode'; return; }
     online = 'Connecting…';
     const ws = socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?game=${game}&app=1`);
     ws.onmessage = e => {
@@ -365,6 +417,7 @@ const Obby = (() => {
       if (ws !== socket) return;
       [...others.keys()].forEach(removeOther);
       if (e.code === 4001) online = 'Signed in somewhere else';
+      else if (e.code === 4003) online = 'This game was unpublished';
       else if (e.code === 4002) online = 'Server full, playing solo';
       else { online = 'Reconnecting…'; retry = setTimeout(connect, 3000); }
     };
@@ -421,6 +474,7 @@ const Obby = (() => {
     const block = new THREE.Raycaster(head, away, 0, dist).intersectObjects(solids.map(s => s.m))[0];
     if (block) cam.position.copy(head).addScaledVector(away, Math.max(.3, block.distance - .3));
     cam.lookAt(head);
+    sun.follow(p);
     // don't let a very close camera fill the screen with your own head
     model.visible = !dead && cam.position.distanceTo(head) > 1.8;
     renderer.render(scene, cam);
@@ -510,7 +564,8 @@ const Obby = (() => {
     $('obbyAgain').onclick = () => { restart(); grab(); };
   }
 
-  function open(look, user, done, which) {
+  function open(look, user, done, which, custom3) {
+    level3 = custom3 || null;
     game = which || 'sky-obby'; kills = deaths = 0; hp = 100; note = ''; swungAt = -9; walking = false;
     onExit = done; bestKey = 'core-obby-best:' + user; me = user; debris = [];
     if (!renderer) {
@@ -521,13 +576,12 @@ const Obby = (() => {
       controls();
     }
     scene = new THREE.Scene();
-    scene.background = new THREE.Color('#8fd0f5');
-    scene.fog = new THREE.Fog('#8fd0f5', 45, 110);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x555566, .85));
-    const sun = new THREE.DirectionalLight(0xffffff, .55); sun.position.set(3, 6, 5); scene.add(sun);
+    if (sun) sun.dispose();
+    sun = Light.apply(renderer, scene);
     held = 0; hotbar();
-    if (arena()) arenaLevel(); else level();
+    if (custom()) customLevel(); else if (arena()) arenaLevel(); else level();
     model = Avatar.build(look); model.scale.setScalar(.42); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
+    Light.mark(scene);
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); showMenu(false); restart();
     model.rotation.y = Math.PI;

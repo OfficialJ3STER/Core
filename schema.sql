@@ -54,3 +54,5 @@ CREATE TABLE IF NOT EXISTS projects (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS parts jsonb;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS published jsonb;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS published_at timestamptz;

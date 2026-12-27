@@ -18,7 +18,9 @@ app.set('trust proxy', 1);
 app.use('/api/projects', express.json({ limit: '600kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
-app.get('/vendor/transform.js', (req, res) => res.sendFile(path.join(path.dirname(require.resolve('three/build/three.min.js')), '../examples/js/controls/TransformControls.js')));
+const gizmo = fs.readFileSync(path.join(path.dirname(require.resolve('three/build/three.min.js')), '../examples/js/controls/TransformControls.js'), 'utf8')
+  .replace('AXIS_FLIP_TRESHOLD = 0.0', 'AXIS_FLIP_TRESHOLD = -Infinity');
+app.get('/vendor/transform.js', (req, res) => res.type('js').send(gizmo));
 app.get('/vendor/three.min.js', (req, res) => res.sendFile(require.resolve('three/build/three.min.js')));
 
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
@@ -103,8 +105,22 @@ app.get('/api/me', wrap(async (req, res) => {
   res.json(u ? profile(u) : { username: null });
 }));
 
-// Games: how many people are playing each one
-app.get('/api/games', (req, res) => res.json({ online: mp.online() }));
+// Games: how many people are playing, and the games players have published
+const published = async id => (await pool.query(
+  `SELECT p.name, p.published AS parts, u.username AS by FROM projects p JOIN users u ON u.id=p.user_id
+   WHERE p.id=$1 AND p.published IS NOT NULL AND NOT u.banned`, [id])).rows[0];
+const publishedId = game => Number((/^p([1-9][0-9]{0,8})$/.exec(game) || [])[1]) || 0;
+app.get('/api/games', wrap(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT 'p'||p.id AS id, p.name, u.username AS by FROM projects p JOIN users u ON u.id=p.user_id
+     WHERE p.published IS NOT NULL AND NOT u.banned ORDER BY p.published_at DESC LIMIT 60`);
+  res.json({ online: mp.online(), games: rows });
+}));
+app.get('/api/games/:game', wrap(async (req, res) => {
+  const g = publishedId(req.params.game) && await published(publishedId(req.params.game));
+  if (!g) return res.status(404).json({ error: "That game isn't published." });
+  res.json(g);
+}));
 
 // Friends
 const signedIn = fn => wrap(async (req, res) => {
@@ -292,7 +308,7 @@ app.put('/api/wear', signedIn(async (req, res, me) => {
 // CoreX studio projects. Each player only ever sees their own.
 const TEMPLATES = ['baseplate', 'grass', 'empty'];
 app.get('/api/projects', signedIn(async (req, res, me) => {
-  const { rows } = await pool.query('SELECT id,name,template,updated_at AS updated FROM projects WHERE user_id=$1 ORDER BY updated_at DESC', [me.id]);
+  const { rows } = await pool.query('SELECT id,name,template,updated_at AS updated,published IS NOT NULL AS published FROM projects WHERE user_id=$1 ORDER BY updated_at DESC', [me.id]);
   res.json({ projects: rows });
 }));
 app.post('/api/projects', signedIn(async (req, res, me) => {
@@ -316,7 +332,7 @@ function cleanParts(list) {
   return list.every(ok) ? list.map(({ name, shape, color, pos, size, rot, grid }) => ({ name, shape, color, pos, size, rot, grid: grid === true })) : null;
 }
 app.get('/api/projects/:id', signedIn(async (req, res, me) => {
-  const r = await pool.query('SELECT id,name,template,parts FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
+  const r = await pool.query('SELECT id,name,template,parts,published IS NOT NULL AS published FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
   res.json(r.rows[0]);
 }));
@@ -325,6 +341,17 @@ app.put('/api/projects/:id', signedIn(async (req, res, me) => {
   if (!parts) return res.status(400).json({ error: "Couldn't save. A project can hold up to 1,000 parts." });
   const r = await pool.query('UPDATE projects SET parts=$3, updated_at=now() WHERE id=$1 AND user_id=$2', [projectId(req), me.id, JSON.stringify(parts)]);
   if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
+  res.json({});
+}));
+// Publishing puts a copy on Core. Saving later doesn't change it until you publish again.
+app.post('/api/projects/:id/publish', signedIn(async (req, res, me) => {
+  const r = await pool.query('UPDATE projects SET published=parts, published_at=now() WHERE id=$1 AND user_id=$2 AND parts IS NOT NULL', [projectId(req), me.id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Save the project first.' });
+  res.json({ game: 'p' + projectId(req) });
+}));
+app.delete('/api/projects/:id/publish', signedIn(async (req, res, me) => {
+  const r = await pool.query('UPDATE projects SET published=NULL WHERE id=$1 AND (user_id=$2 OR $3)', [projectId(req), me.id, !!me.is_admin]);
+  if (r.rowCount) mp.close('p' + projectId(req));
   res.json({});
 }));
 app.delete('/api/projects/:id', signedIn(async (req, res, me) => {
@@ -413,5 +440,5 @@ async function syncAdmins() {
 const port = process.env.PORT || 3000;
 pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'))
   .then(syncAdmins)
-  .then(() => { mp = multiplayer(app.listen(port, () => console.log('Core running on port ' + port)), currentUser); })
+  .then(() => { mp = multiplayer(app.listen(port, () => console.log('Core running on port ' + port)), currentUser, async game => !!(publishedId(game) && await published(publishedId(game)))); })
   .catch(e => { console.error(e.message); process.exit(1); });

@@ -4,7 +4,7 @@ const { WebSocketServer } = require('ws');
 const GAMES = ['sky-obby', 'sword-arena'];
 const MAX_PLAYERS = 20;
 
-module.exports = (server, currentUser) => {
+module.exports = (server, currentUser, isPublished) => {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 256 });
   const rooms = new Map(GAMES.map(g => [g, new Map()]));
   const send = (ws, data) => { if (ws.readyState === 1) ws.send(JSON.stringify(data)); };
@@ -19,7 +19,7 @@ module.exports = (server, currentUser) => {
       const same = req.headers.origin && new URL(req.headers.origin).host === req.headers.host;
       const game = url.searchParams.get('game');
       // app=1 is sent by the Windows app
-      if (url.pathname !== '/ws' || !same || !rooms.has(game) || url.searchParams.get('app') !== '1') return socket.destroy();
+      if (url.pathname !== '/ws' || !same || !(GAMES.includes(game) || await isPublished(game)) || url.searchParams.get('app') !== '1') return socket.destroy();
       const user = await currentUser(req);
       if (!user) return socket.destroy();
       wss.handleUpgrade(req, socket, head, ws => join(ws, game, user));
@@ -27,6 +27,7 @@ module.exports = (server, currentUser) => {
   });
 
   function join(ws, game, user) {
+    if (!rooms.has(game)) rooms.set(game, new Map());
     const room = rooms.get(game);
     kick(user.id); // one place at a time per account
     if (room.size >= MAX_PLAYERS) return ws.close(4002, 'full');
@@ -42,7 +43,7 @@ module.exports = (server, currentUser) => {
       let s;
       try { s = JSON.parse(raw); } catch (e) { return; }
       if (s === 'swing') { if (game === 'sword-arena') swing(room, me); return; }
-      if (Array.isArray(s) && s.length === 8 && s.every(n => Number.isFinite(n) && Math.abs(n) < 1000)) {
+      if (Array.isArray(s) && s.length === 8 && s.every(n => Number.isFinite(n) && Math.abs(n) < 3000)) {
         // falling off or resetting in the arena
         if (game === 'sword-arena' && s[5] === 2 && me.state && me.state[5] !== 2 && me.hp > 0) knockOut(room, me, null);
         me.state = s;
@@ -52,6 +53,7 @@ module.exports = (server, currentUser) => {
       if (room.get(me.id) !== me) return;
       room.delete(me.id);
       tell(room, { t: 'leave', id: me.id });
+      if (!room.size && !GAMES.includes(game)) rooms.delete(game);
     });
   }
 
@@ -105,5 +107,8 @@ module.exports = (server, currentUser) => {
 
   const playing = userId => [...rooms.values()].some(room => room.has(userId));
 
-  return { kick, playing, online: () => Object.fromEntries([...rooms].map(([g, r]) => [g, r.size])) };
+  // end a game that was unpublished
+  const close = game => { const room = rooms.get(game); if (room) room.forEach(p => p.ws.close(4003, 'closed')); };
+
+  return { close, kick, playing, online: () => Object.fromEntries([...rooms].map(([g, r]) => [g, r.size])) };
 };

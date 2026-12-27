@@ -57,6 +57,7 @@ async function openProject(p) {
   current = project.id; leaving = false; $('back').textContent = '◂ Projects';
   screen('editor'); $('title').textContent = project.name;
   try { Editor.open(project); } catch (e) { tab = 'mine'; await showHome(); $('homeErr').textContent = "This computer can't run the 3D editor."; return; }
+  $('unpublish').hidden = !project.published;
   panels(); $('canvas').focus();
 }
 async function save() {
@@ -66,7 +67,33 @@ async function save() {
   try { await api('/api/projects/' + current, 'PUT', { parts }); Editor.markSaved(parts); }
   catch (e) { $('state').textContent = e.message; saving = false; return; }
   saving = false; panels();
+  return true;
 }
+async function publish() {
+  $('publish').disabled = true;
+  try {
+    if (!await save()) return;
+    await api(`/api/projects/${current}/publish`, 'POST');
+    $('unpublish').hidden = false; $('state').textContent = 'Published! It is on Core now.';
+  } catch (e) { $('state').textContent = e.message; }
+  finally { $('publish').disabled = false; }
+}
+function test() {
+  // the game page reads this from us, so unsaved changes can be tested too
+  window.testLevel = { name: $('title').textContent, parts: Editor.parts(), test: true };
+  Editor.testing = true;
+  $('testFrame').hidden = false; $('testFrame').src = '../?test=1'; $('testFrame').focus();
+}
+function endTest() {
+  Editor.testing = false; $('testFrame').hidden = true; $('testFrame').src = 'about:blank'; $('canvas').focus();
+}
+addEventListener('message', e => { if (e.origin === location.origin && e.data === 'test-done') endTest(); });
+$('publish').onclick = publish;
+$('test').onclick = test;
+$('unpublish').onclick = async () => {
+  try { await api(`/api/projects/${current}/publish`, 'DELETE'); $('unpublish').hidden = true; $('state').textContent = 'Removed from Core.'; }
+  catch (e) { $('state').textContent = e.message; }
+};
 
 function input(type, value, label, change) {
   const i = el('input'); i.type = type; i.value = value; i.setAttribute('aria-label', label);

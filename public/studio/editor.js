@@ -1,46 +1,11 @@
 // CoreX viewport: a scene, a free-flying camera and click-to-select.
 const Editor = (() => {
   const $ = id => document.getElementById(id);
-  let renderer, scene, cam, gizmo, outline, parts = [], selected = null, frame = 0, last = 0;
+  let sun, renderer, scene, cam, gizmo, outline, parts = [], selected = null, frame = 0, last = 0;
   let mode = 'select', history = [], saved = '';
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
-  function grid(a, b) {
-    const c = document.createElement('canvas'); c.width = c.height = 128;
-    const x = c.getContext('2d');
-    x.fillStyle = a; x.fillRect(0, 0, 128, 128);
-    x.fillStyle = b; x.fillRect(0, 0, 64, 64); x.fillRect(64, 64, 64, 64);
-    x.strokeStyle = '#0003'; x.lineWidth = 2;
-    for (let i = 0; i <= 128; i += 32) { x.strokeRect(i, -2, 0, 132); x.strokeRect(-2, i, 132, 0); }
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(16, 16); t.anisotropy = 8;
-    return t;
-  }
-  // Every part is a 1x1x1 shape stretched to its size
-  function geometry(shape) {
-    if (shape === 'ball') return new THREE.SphereGeometry(.5, 32, 20);
-    if (shape === 'cylinder') return new THREE.CylinderGeometry(.5, .5, 1, 32);
-    if (shape === 'wedge') {
-      const side = new THREE.Shape([[-.5, -.5], [.5, -.5], [.5, .5]].map(p => new THREE.Vector2(...p)));
-      const g = new THREE.ExtrudeGeometry(side, { depth: 1, bevelEnabled: false });
-      g.translate(0, 0, -.5); g.rotateY(-Math.PI / 2);
-      return g;
-    }
-    return new THREE.BoxGeometry(1, 1, 1);
-  }
-  function make(d) {
-    const material = new THREE.MeshStandardMaterial({ color: d.color, roughness: .8, flatShading: d.shape === 'wedge' });
-    if (d.grid) material.map = grid('#ffffff', '#e8e8e8');
-    const m = new THREE.Mesh(geometry(d.shape), material);
-    m.name = d.name; m.userData = { shape: d.shape, grid: !!d.grid };
-    m.position.set(...d.pos); m.scale.set(...d.size); m.rotation.set(...d.rot.map(THREE.MathUtils.degToRad));
-    if (d.shape === 'spawn') {
-      const mark = new THREE.Mesh(new THREE.CircleGeometry(.32, 6), new THREE.MeshBasicMaterial({ color: '#ff8a3d' }));
-      mark.rotation.x = -Math.PI / 2; mark.position.y = .51; m.add(mark);
-    }
-    scene.add(m); parts.push(m);
-    return m;
-  }
+  const make = d => { const m = Parts.make(d); Light.mark(m); scene.add(m); parts.push(m); return m; };
   function free(m) {
     scene.remove(m);
     m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
@@ -65,12 +30,10 @@ const Editor = (() => {
   }
   function build(project) {
     scene = new THREE.Scene(); parts = []; selected = null;
-    scene.background = new THREE.Color('#8ec5ee');
-    scene.fog = new THREE.Fog('#8ec5ee', 150, 450);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x555566, .85));
-    const sun = new THREE.DirectionalLight(0xffffff, .55); sun.position.set(30, 60, 40); scene.add(sun);
+    if (sun) sun.dispose();
+    sun = Light.apply(renderer, scene);
     load(project.parts || starter(project.template));
-    outline = new THREE.BoxHelper(parts[0] || sun, 0x4da3ff); outline.visible = false; scene.add(outline, gizmo);
+    outline = new THREE.BoxHelper(parts[0], 0x4da3ff); outline.visible = false; scene.add(outline, gizmo);
     history = [snapshot()]; saved = history[0];
   }
 
@@ -155,6 +118,7 @@ const Editor = (() => {
     if (!w || !h) return;
     const size = renderer.getSize(new THREE.Vector2());
     if (size.x !== w || size.y !== h) { renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    sun.follow(new THREE.Vector3(0, 0, -20).applyQuaternion(cam.quaternion).add(cam.position));
     renderer.render(scene, cam);
   }
 
@@ -185,7 +149,7 @@ const Editor = (() => {
       cam.position.add(new THREE.Vector3(0, 0, -step).applyQuaternion(cam.quaternion));
     }, { passive: false });
     addEventListener('keydown', e => {
-      if (!frame || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
+      if (!frame || api.testing || (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox')) return;
       if (e.ctrlKey || e.metaKey) {
         const run = { KeyD: duplicate, KeyZ: undo, KeyS: () => api.onSave() }[e.code];
         if (run) { e.preventDefault(); run(); }

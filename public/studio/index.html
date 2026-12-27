@@ -43,6 +43,7 @@ dialog{background:#222327;color:inherit;border:1px solid #3a3d43;border-radius:8
 dialog::backdrop{background:#000a}
 dialog h2{margin:0 0 12px;font-size:17px}
 dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
+#testFrame{position:fixed;inset:0;width:100%;height:100%;border:0;z-index:30;background:#17181b}
 #editor{display:grid;grid-template:44px auto 1fr/1fr 270px}
 #tools{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 22px;background:#1d1e22;border-bottom:1px solid #33353b;padding:6px 10px}
 #tools span{display:flex;align-items:center;gap:4px}
@@ -96,7 +97,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
 <div class="row"><button type="button" id="cancel">Cancel</button><button class="primary">Create</button></div>
 </form></dialog>
 <div id="editor" class="screen" hidden>
-<header id="bar"><button id="back">◂ Projects</button><strong id="title"></strong><span id="state" role="status"></span><button id="save" class="primary">Save</button></header>
+<header id="bar"><button id="back">◂ Projects</button><strong id="title"></strong><span id="state" role="status"></span><button id="save">Save</button><button id="test">▶ Test</button><button id="publish" class="primary">Publish</button><button id="unpublish" hidden>Unpublish</button></header>
 <div id="tools">
 <span><button data-mode="select" title="Select (1)">Select</button><button data-mode="translate" title="Move (2)">Move</button><button data-mode="scale" title="Resize (3)">Resize</button><button data-mode="rotate" title="Rotate (4)">Rotate</button></span>
 <span><button data-add="block">＋ Block</button><button data-add="ball">＋ Ball</button><button data-add="cylinder">＋ Cylinder</button><button data-add="wedge">＋ Wedge</button></span>
@@ -106,8 +107,11 @@ dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
 <div id="help">Right-drag: look · 1-4: tools · WASD: move · Q/E: down/up · Shift: faster · Scroll: zoom · Middle-drag: pan</div></div>
 <aside id="panels"><h3>Explorer</h3><div id="tree"></div><h3>Properties</h3><div id="props"></div></aside>
 </div>
+<iframe id="testFrame" title="Test your game" allow="fullscreen" hidden></iframe>
 <script src="../vendor/three.min.js"></script>
 <script src="../vendor/transform.js"></script>
+<script src="../parts.js"></script>
+<script src="../light.js"></script>
 <script src="editor.js"></script>
 <script src="studio.js"></script>
 </body>

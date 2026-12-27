@@ -6,8 +6,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
-	"strings"
 	"unsafe"
 
 	"github.com/jchv/go-webview2"
@@ -16,6 +16,9 @@ import (
 )
 
 const site = "https://core-ihpe.onrender.com/"
+
+// built-in games, or p123 for a published one
+var link = regexp.MustCompile(`^core://play/(sky-obby|sword-arena|p[0-9]{1,9})/?$`)
 
 func setKey(path, name, value string) {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.SET_VALUE)
@@ -62,9 +65,9 @@ func main() {
 	register()
 	url := site + "?app=1"
 	// only known links are accepted; nothing from the link is passed on
-	for _, game := range []string{"sky-obby", "sword-arena"} {
-		if len(os.Args) > 1 && strings.TrimSuffix(os.Args[1], "/") == "core://play/"+game {
-			url += "&play=1#/games/" + game
+	if len(os.Args) > 1 {
+		if found := link.FindStringSubmatch(os.Args[1]); found != nil {
+			url += "&play=1#/games/" + found[1]
 			closeOld()
 		}
 	}
