@@ -112,7 +112,22 @@ function input(type, value, label, change) {
   i.onchange = () => change(i.value);
   return i;
 }
-const ICONS = { root: '▾', block: '◼', ball: '●', cylinder: '▮', wedge: '◢', spawn: '⬢', pointlight: '💡', spotlight: '🔦', script: '📜', localscript: '📘', modulescript: '📦', lighting: '☀️' };
+const svg = (body, color) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="${color}" aria-hidden="true" style="vertical-align:-2px;margin-right:4px">${body}</svg>`;
+const page = color => svg('<path d="M3 1h7l3 3v11H3z"/><path d="M5 7h6M5 10h6" stroke="#17181b" stroke-width="1.4"/>', color);
+const ICONS = {
+  root: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
+  block: svg('<path d="M8 1l6 3-6 3-6-3z"/><path d="M2 5l5.5 3v7L2 12zM14 5L8.500 8v7l5.500-3z" opacity=".65"/>', '#8fb8ff'),
+  ball: svg('<circle cx="8" cy="8" r="7"/><circle cx="5.5" cy="5.5" r="2" fill="#fff" opacity=".6"/>', '#ff8a8a'),
+  cylinder: svg('<path d="M3 4v8c0 4 10 4 10 0V4z" opacity=".7"/><ellipse cx="8" cy="4" rx="5" ry="2.5"/>', '#7fd6a0'),
+  wedge: svg('<path d="M2 14h12V3z"/>', '#c9a2ff'),
+  spawn: svg('<path d="M8 1l6 3.500v7L8 15l-6-3.500v-7z"/><circle cx="8" cy="8" r="2.500" fill="#17181b"/>', '#d7d9de'),
+  pointlight: svg('<circle cx="8" cy="6" r="5"/><path d="M5.500 12h5v3h-5z"/>', '#ffd75e'),
+  spotlight: svg('<path d="M6 1h4v4H6z"/><path d="M6 5h4l4 10H2z" opacity=".6"/>', '#ffd75e'),
+  script: page('#e6e7ea'), localscript: page('#6fb6ff'), modulescript: page('#c59cff'),
+  lighting: svg('<circle cx="8" cy="8" r="3.500"/><path d="M8 0v3M8 13v3M0 8h3M13 8h3M2.500 2.500l2 2M11.500 11.500l2 2M13.500 2.500l-2 2M4.500 11.500l-2 2" stroke="#ffc14d" stroke-width="1.5"/>', '#ffc14d')
+};
+// an icon followed by a name, which is added as text so a part's name is never read as HTML
+const iconed = (node, kind, text) => { node.innerHTML = ICONS[kind]; node.append(text); return node; };
 const cell = node => { const s = el('span'); s.append(node); return s; };
 function choose(value, options, label, change) {
   const s = el('select'); s.setAttribute('aria-label', label);
@@ -131,7 +146,7 @@ function panels() {
     shown = sig;
     closeMenu();
     $('tree').replaceChildren(...rows.map((r, i) => {
-      const line = el('div', 'row'), name = el('button', 'name', `${ICONS[r.kind]} ${r.name}`);
+      const line = el('div', 'row'), name = iconed(el('button', 'name'), r.kind, r.name);
       line.dataset.row = i; line.setAttribute('aria-selected', !!r.selected);
       name.style.paddingLeft = 10 + r.depth * 16 + 'px'; name.setAttribute('aria-pressed', !!r.selected);
       line.append(name);
@@ -166,6 +181,10 @@ function panels() {
     el('span', '', 'Color'), cell(input('color', d.color, 'Color', v => Editor.change('color', v))),
     ...(light ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range'), ...(d.shape === 'spotlight' ? number(d, 'angle', 'Angle') : [])]
       : [el('span', '', 'Material'), cell(choose(d.mat, Parts.MATERIALS, 'Material', v => Editor.change('mat', v)))]),
+    ...(light ? [] : [['collide', 'CanCollide'], ['anchored', 'Anchored']].flatMap(([key, label]) => {
+      const box = input('checkbox', '', label, () => Editor.change(key, box.checked)); box.checked = d[key];
+      return [el('span', '', label), cell(box)];
+    })),
     ...three('pos', 'Position'), ...three('size', 'Size'), ...three('rot', 'Rotation'),
     el('span', '', 'Shape'), el('span', '', d.shape));
 }
@@ -186,7 +205,7 @@ function openMenu(row, near) {
   const menu = $('insert'), search = el('input'), list = el('div');
   search.placeholder = 'Search'; search.setAttribute('aria-label', 'Search things to insert');
   const fill = () => list.replaceChildren(...row.add.filter(t => TYPES[t].toLowerCase().includes(search.value.trim().toLowerCase())).map(t => {
-    const b = el('button', '', `${ICONS[t]} ${TYPES[t]}`);
+    const b = iconed(el('button'), t, TYPES[t]);
     b.onclick = () => { closeMenu(); closeCode(); row.insert(t); };
     return b;
   }));

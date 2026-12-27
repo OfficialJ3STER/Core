@@ -31,7 +31,7 @@ const Obby = (() => {
       if (!d.size || d.shape === 'lighting' || /script$/.test(d.shape)) continue;
       const m = Parts.make(d); scene.add(m); m.updateMatrixWorld(true);
       const light = Parts.isLight(d.shape);
-      const part = { m, id: built.length + 1, scripts: d.scripts || [], collide: !light, solid: !light };
+      const part = { m, id: built.length + 1, scripts: d.scripts || [], collide: !light && d.collide !== false, solid: !light, falls: !light && d.anchored === false, vy: 0 };
       built.push(part);
       if (light) continue; // you can walk through lights
       shape(part); solids.push(part);
@@ -120,6 +120,23 @@ const Obby = (() => {
     try { scripts = Scripts.start(scriptHost, list, loose); } catch (e) { scriptHost.log('error', 'Scripts could not start.'); }
   }
 
+  // Unanchored parts drop until they land on a part that can be collided with
+  function fall() {
+    for (const s of solids) {
+      if (!s.falls || s.gone || s.m.position.y < -500) continue;
+      s.vy = Math.max(s.vy - GRAVITY * STEP, -90);
+      let dy = s.vy * STEP;
+      const a = s.box;
+      for (const o of solids) {
+        const b = o.box;
+        if (o === s || o.gone || !o.collide || !s.collide || a.max.x <= b.min.x || a.min.x >= b.max.x || a.max.z <= b.min.z || a.min.z >= b.max.z) continue;
+        if (a.min.y >= b.max.y - .05 && a.min.y + dy < b.max.y) { dy = b.max.y - a.min.y; s.vy = 0; }
+      }
+      if (!dy) continue;
+      s.m.position.y += dy; shape(s);
+      if (ground === s) p.y += dy;
+    }
+  }
   function collide() {
     ground = null;
     const now_ = new Set();
@@ -419,6 +436,7 @@ const Obby = (() => {
     v.y -= GRAVITY * STEP;
     if (custom()) {
       if (scripts) { scripts.frame(STEP); if (dead) return; }
+      fall();
       v.y = Math.max(v.y, -90);
       p.addScaledVector(v, STEP); collide();
     } else {

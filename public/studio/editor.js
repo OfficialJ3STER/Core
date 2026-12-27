@@ -6,7 +6,7 @@ const Editor = (() => {
   let globals = [], night = false, picked = null; // picked: a script or the Lighting settings
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
-  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); Light.mark(m); scene.add(m); parts.push(m); return m; };
+  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
   function free(m) {
     scene.remove(m);
     m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
@@ -20,6 +20,7 @@ const Editor = (() => {
       rot: round([m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg)), grid: u.grid,
       ...(u.mat !== 'plastic' && { mat: u.mat }),
       ...(Parts.isLight(u.shape) && { brightness: u.brightness, range: u.range, angle: u.angle }),
+      ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
       ...(u.scripts.length && { scripts: copy(u.scripts) }) };
   }
   // everything in the project, the way it's saved
@@ -72,7 +73,7 @@ const Editor = (() => {
   function attach() {
     gizmo.detach();
     if (!sel.length || mode === 'select') return;
-    gizmo.setMode(mode);
+    gizmo.setMode(mode); gizmo.setSpace(mode === 'translate' ? 'world' : 'local');
     if (the()) return gizmo.attach(sel[0]);
     bounds(sel).getCenter(pivot.position); pivot.rotation.set(0, 0, 0); pivot.scale.set(1, 1, 1); pivot.updateMatrixWorld(true);
     gizmo.attach(pivot);
@@ -202,6 +203,7 @@ const Editor = (() => {
       if (key === 'size') { m.scale.fromArray(value.map(Math.abs)); Parts.retile(m); }
       if (key === 'rot') m.rotation.set(...value.map(n => THREE.MathUtils.degToRad(n % 360)));
       if (key === 'mat' && !Parts.isLight(m.userData.shape)) { m.userData.grid = false; Parts.setMaterial(m, value); Parts.retile(m); }
+      if ((key === 'collide' || key === 'anchored') && !Parts.isLight(m.userData.shape)) m.userData[key] = !!value;
       const limits = { brightness: [0, 10], range: [1, 120], angle: [10, 160] }[key];
       if (limits) m.userData[key] = Math.max(limits[0], Math.min(limits[1], value));
       Parts.glow(m);
@@ -336,7 +338,7 @@ const Editor = (() => {
       const all = sel.map(m => ({ ...data(m), mat: m.userData.mat }));
       return { kind: 'many', count: sel.length, color: all[0].color, mat: all[0].mat, lights: all.every(d => Parts.isLight(d.shape)), brightness: all[0].brightness, range: all[0].range };
     }
-    return the() && { kind: 'part', ...data(sel[0]), mat: sel[0].userData.mat };
+    return the() && { kind: 'part', collide: sel[0].userData.collide, anchored: sel[0].userData.anchored, ...data(sel[0]), mat: sel[0].userData.mat };
   }
   const api = {
     onChange() {}, onSave() {}, onOpen() {}, onReload() {}, onNotice() {},

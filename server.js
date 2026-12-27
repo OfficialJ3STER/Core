@@ -359,7 +359,7 @@ function cleanParts(list) {
     if (light && !(num(p.brightness, 0, 10) && num(p.range, 1, 120) && num(p.angle, 10, 160) && ++lights <= 16)) return null;
     if (p.scripts !== undefined && !(Array.isArray(p.scripts) && p.scripts.every(script))) return null;
     if (p.shape !== 'lighting' && ++parts > 1000) return null;
-    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true,
+    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(p.collide === false && { collide: false }), ...(p.anchored === false && { anchored: false }),
       ...(p.mat && { mat: p.mat }), ...(light && { brightness: p.brightness, range: p.range, angle: p.angle }),
       ...(p.scripts && p.scripts.length && { scripts: p.scripts.map(s => ({ name: s.name, type: s.type, source: s.source })) }) });
   }
