@@ -160,7 +160,41 @@ end
 local __guiClick
 function __click(id) if clicks[id] then clicks[id]() elseif __guiClick then __guiClick(id) end end
 
+-- leaderstats: a Folder named "leaderstats" in the player, holding values
+local playerStats
+local function statValue(class)
+  local data, o = {Name = 'Value', Value = class == 'StringValue' and '' or 0}, {}
+  local function show() if data.Parent and data.Parent == playerStats then hset(0, 'Stat', data.Name, tostring(data.Value)) end end
+  return setmetatable(o, {__metatable = 'locked', __index = function(_, k) if k == 'ClassName' then return class end return data[k] end,
+    __newindex = function(_, k, v)
+      data[k] = v
+      if k == 'Parent' and v and v.ClassName == 'Folder' then v.items[#v.items + 1] = o end
+      show()
+    end})
+end
+local function statFolder()
+  local items, data = {}, {Name = 'Folder'}
+  return setmetatable({}, {__metatable = 'locked',
+    __index = function(_, k)
+      if k == 'ClassName' then return 'Folder' end
+      if k == 'items' then return items end
+      if data[k] then return data[k] end
+      for _, v in ipairs(items) do if v.Name == k then return v end end
+      if k == 'FindFirstChild' or k == 'WaitForChild' then return function(_, n) for _, v in ipairs(items) do if v.Name == n then return v end end end end
+    end,
+    __newindex = function(self, k, v)
+      data[k] = v
+      if k == 'Parent' and v and data.Name == 'leaderstats' then
+        playerStats = self
+        v.leaderstats = self
+        for _, i in ipairs(items) do hset(0, 'Stat', i.Name, tostring(i.Value)) end
+      end
+    end})
+end
+
 local Instance = {new = function(class)
+  if class == 'Folder' then return statFolder() end
+  if class == 'IntValue' or class == 'NumberValue' or class == 'StringValue' then return statValue(class) end
   if class == 'Frame' or class == 'TextLabel' or class == 'TextButton' then return gui(class) end
   if class == 'ScreenGui' then return {ClassName = class} end
   assert(class == 'Part', 'Instance.new cannot make a ' .. tostring(class) .. ' yet')
@@ -193,7 +227,8 @@ end, __newindex = function(_, k, v) if k == 'Position' then hset(0, 'Position', 
 local character = folder('Character', function() return {humanoid, root} end)
 rawset(root, 'Parent', character)
 local localPlayer = {PlayerGui = nil, Name = (hget(0, 'Name')), Character = character}
-local players = folder('Players', function() return {localPlayer} end, {
+local added, fireAdded = signal()
+local players = folder('Players', function() return {localPlayer} end, {PlayerAdded = added,
   GetPlayerFromCharacter = function(_, c) if c == character then return localPlayer end end,
   GetPlayers = function() return {localPlayer} end})
 
@@ -269,6 +304,7 @@ function __boot()
     if ok then task.spawn(f) else hlog('error', tostring(f)) end
   end
 end
+function __joined() fireAdded(localPlayer) end
 function __frame(dt)
   clock = clock + dt
   local due = sleeping
@@ -368,6 +404,7 @@ function __died() fireDied() end
     ui.forEach((g, i) => call('__gui', i + 1, g.name, g.shape));
     loose.forEach(s => add(s, s.in === 'startergui' ? -2 : -1));
     call('__boot');
+    call('__joined');
     return {
       frame: dt => call('__frame', dt),
       touch: id => call('__touch', id),

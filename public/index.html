@@ -3,7 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{margin:0}[hidden]{display:none!important}</style>
+<style>body{margin:0}[hidden]{display:none!important}#obbyMenu>div{width:min(620px,94vw);border-radius:12px;text-align:left}
+#obbyMenu .tabs,#obbyMenu .keys{display:flex;gap:8px}
+#obbyMenu .tabs button{flex:1;padding:8px;background:none;border-bottom:3px solid transparent}
+#obbyMenu .tabs [aria-pressed="true"]{border-color:currentColor;font-weight:700}
+#obbyMenu .keys button{flex:1}
+#obbyPlayers,#obbySettings{min-height:200px;max-height:50vh;overflow:auto}
+#obbyPlayers li{align-items:center}
+#obbyBoard{position:absolute;right:8px;top:8px;z-index:3;background:#000a;color:#fff;border-radius:8px;border-collapse:collapse;font-size:13px;max-width:60vw;pointer-events:none}
+#obbyBoard td,#obbyBoard th{padding:5px 10px;text-align:right;border-bottom:1px solid #fff2}
+#obbyBoard tr>:first-child{text-align:left;min-width:110px}
+</style>
 <title>Core</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -128,7 +138,6 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 #obbyKnob{position:absolute;inset:35px;border-radius:50%;background:#fffc}
 #obbyJump{right:calc(20px + env(safe-area-inset-right,0px));width:88px;height:88px;color:#fff;font-weight:700;font-size:16px}
 #obbyWin{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(320px,90vw);background:var(--panel);padding:20px;text-align:center;border-radius:6px;box-shadow:0 8px 40px #0006}
-#obbyLock[aria-pressed="true"]{background:#e8761c}
 #obbyAim{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;pointer-events:none}
 #obbyMenu{position:absolute;inset:0;background:#0008;display:grid;place-items:center}
 #obbyMenu>div{width:min(340px,90vw);max-height:90%;overflow:auto;background:var(--panel);padding:18px;border-radius:6px;text-align:center}
@@ -282,15 +291,19 @@ header nav a{color:inherit;text-decoration:none}
 </div>
 <div id="obby" hidden>
 <canvas id="obbyCanvas" aria-label="Sky Obby game"></canvas>
-<div class="hud"><button id="obbyMenuButton" aria-label="Menu" title="Menu"><img src="icon.svg" alt=""></button><span id="obbyInfo"></span><button id="obbyLock" aria-pressed="false">Shift lock</button></div>
+<div class="hud"><button id="obbyMenuButton" aria-label="Menu" title="Menu"><img src="icon.svg" alt=""></button><span id="obbyInfo"></span></div>
 <div id="obbyStick" aria-hidden="true"><div id="obbyKnob"></div></div>
 <button id="obbyJump">Jump</button>
 <button id="obbyAttack" hidden>Attack</button>
 <div id="obbyHotbar" role="toolbar" aria-label="Tools"></div>
 <div id="obbyAim" hidden></div>
 <div id="obbyLog" role="log"></div>
-<div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div><h2>Players</h2><ul id="obbyPlayers"></ul>
-<p><button class="btn alt" id="obbyShiftSetting"></button></p><button class="btn" id="obbyResume">Resume</button><button class="btn" id="obbyReset">Reset</button><button class="btn alt" id="obbyLeave">Leave</button></div></div>
+<table id="obbyBoard" aria-label="Player list"></table>
+<div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div>
+<div class="tabs"><button data-tab="people" aria-pressed="true">People</button><button data-tab="settings" aria-pressed="false">Settings</button></div>
+<ul id="obbyPlayers"></ul>
+<div id="obbySettings" hidden><button class="btn alt" id="obbyShiftSetting"></button></div>
+<div class="keys"><button class="btn alt" id="obbyLeave">Leave (L)</button><button class="btn alt" id="obbyReset">Reset (R)</button><button class="btn" id="obbyResume">Resume (Esc)</button></div></div></div>
 <div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
 </div>
 <script src="vendor/three.min.js"></script>

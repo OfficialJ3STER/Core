@@ -14,7 +14,6 @@ const Obby = (() => {
     allowLock = on;
     try { localStorage.setItem('core-shiftlock', on ? '1' : '0'); } catch (e) {}
     if (!on) shiftLock(false);
-    $('obbyLock').hidden = !on;
     $('obbyShiftSetting').textContent = `Shift lock: ${on ? 'On' : 'Off'}`;
   }
   let game = 'sky-obby', walking = false, hp = 100, kills = 0, deaths = 0, swungAt = -9, myId = 0, note = '';
@@ -86,6 +85,7 @@ const Obby = (() => {
       return [];
     },
     set(id, key, values) {
+      if (key === 'Stat') { if (stats.size < 4 || stats.has(values[0])) stats.set(String(values[0]).slice(0, 16), String(values[1]).slice(0, 16)); return; }
       if (id < 0) {
         const e = guiEls[-id - 1];
         if (!e) return;
@@ -165,7 +165,7 @@ const Obby = (() => {
   }
   function startScripts() {
     guis.forEach(e => e.remove()); guis.clear();
-    scripts = null; $('obbyLog').replaceChildren();
+    scripts = null; stats.clear(); $('obbyLog').replaceChildren();
     let layer = document.getElementById('startLayer');
     if (!layer) { layer = document.createElement('div'); layer.id = 'startLayer'; layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2'; $('obbyLog').parentNode.append(layer); }
     const ui = level3.parts.filter(d => ['frame', 'textlabel', 'textbutton'].includes(d.shape));
@@ -412,8 +412,7 @@ const Obby = (() => {
   }
   function shiftLock(on) {
     on = on && allowLock;
-    lock = on; $('obbyAim').hidden = !on; $('obbyLock').setAttribute('aria-pressed', on);
-    if (on) grab(); else unlock();
+    lock = on; $('obbyAim').hidden = !on;    if (on) grab(); else unlock();
   }
   function turn(dx, dy) {
     yaw -= dx * .006;
@@ -425,15 +424,46 @@ const Obby = (() => {
     menu = on; $('obbyMenu').hidden = !on; release(); buffer = 0;
     if (on) { unlock(); list(); $('obbyResume').focus(); } else { document.activeElement.blur(); grab(); }
   }
-  function list() {
-    const rows = [[me + ' (you)', arena() ? kills : stage], ...[...others.values()].map(o => [o.name, arena() ? o.kills : o.to ? o.to[6] : 0])];
-    const html = JSON.stringify(rows), box = $('obbyPlayers');
+  const stats = new Map(); // leaderstats made by this game's scripts, for you
+  const asked = new Set();
+  function players() {
+    return [{ name: me, you: true, stage, kills }, ...[...others.values()].map(o => ({ name: o.name.replace(' ✔', ''), shown: o.name, stage: o.to ? o.to[6] : 0, kills: o.kills }))];
+  }
+  // the player list in the corner, with whatever stats this game has
+  function board() {
+    const columns = custom() ? [...stats.keys()] : [arena() ? 'KOs' : 'Stage'];
+    const rows = players().map(x => [x.shown || x.name, ...columns.map(c => custom() ? (x.you ? stats.get(c) : '-') : arena() ? x.kills || 0 : Math.min(x.stage + 1, 5))]);
+    const html = JSON.stringify([columns, rows]), box = $('obbyBoard');
     if (box.dataset.rows === html) return;
     box.dataset.rows = html;
-    box.replaceChildren(...rows.map(([name, s]) => {
-      const li = document.createElement('li'), a = document.createElement('span'), b = document.createElement('span');
-      a.textContent = name; b.textContent = arena() ? `${s} KOs` : `Stage ${Math.min(s + 1, 5)}`; li.append(a, b); return li;
+    box.replaceChildren(...[['Players', ...columns], ...rows].map((cells, i) => {
+      const tr = document.createElement('tr');
+      tr.append(...cells.map(text => { const c = document.createElement(i ? 'td' : 'th'); c.textContent = text; return c; }));
+      return tr;
     }));
+  }
+  function list() {
+    const rows = players(), box = $('obbyPlayers'), key = JSON.stringify([rows.map(x => x.name), [...asked]]);
+    if (box.dataset.rows === key) return;
+    box.dataset.rows = key;
+    box.replaceChildren(...rows.map(x => {
+      const li = document.createElement('li'), a = document.createElement('span');
+      a.textContent = x.you ? x.name + ' (you)' : x.shown; li.append(a);
+      if (!x.you) {
+        const add = document.createElement('button'); add.className = 'btn alt';
+        add.textContent = asked.has(x.name) ? 'Sent' : 'Add friend'; add.disabled = asked.has(x.name);
+        add.onclick = async () => {
+          const r = await fetch('/api/friends/' + encodeURIComponent(x.name), { method: 'POST' }).catch(() => null);
+          if (r && r.ok) { asked.add(x.name); list(); } else add.textContent = 'Could not add';
+        };
+        li.append(add);
+      }
+      return li;
+    }));
+  }
+  function tab(name) {
+    $('obbyPlayers').hidden = name !== 'people'; $('obbySettings').hidden = name !== 'settings';
+    document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === name));
   }
 
   function respawn() {
@@ -451,12 +481,8 @@ const Obby = (() => {
   const show = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
   const best = () => { try { return Number(localStorage.getItem(bestKey)) || 0; } catch (e) { return 0; } };
   function hud() {
-    if (custom()) { $('obbyInfo').textContent = `${level3.name} · ${online}`; return; }
-    if (arena()) {
-      $('obbyInfo').textContent = `Health ${hp} · KOs ${kills} · Deaths ${deaths} · ${online}` + (note ? ` · ${note}` : '');
-      return;
-    }
-    $('obbyInfo').textContent = `Stage ${Math.min(stage + 1, 5)}/5 · ${show(time)} · Falls ${falls}` + (best() ? ` · Best ${show(best())}` : '') + ` · ${online}`;
+    $('obbyInfo').textContent = arena() && !custom() ? `Health ${hp}` + (note ? ` · ${note}` : '') : '';
+    board();
   }
   function win() {
     won = true; unlock();
@@ -673,7 +699,11 @@ const Obby = (() => {
         if (!e.repeat && performance.now() - unlockedAt > 300) showMenu(!menu);
         return;
       }
-      if (menu) return;
+      if (menu) {
+        const key = { KeyL: 'obbyLeave', KeyR: 'obbyReset' }[e.code];
+        if (key && !e.repeat) $(key).click();
+        return;
+      }
       if (e.code === 'KeyF' && !e.repeat) return attack();
       const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
       if (digit && !e.repeat) return equip(Number(digit[1]));
@@ -691,7 +721,7 @@ const Obby = (() => {
     });
     addEventListener('mousemove', e => { if (running && !menu && document.pointerLockElement) turn(e.movementX, e.movementY); });
     $('obbyMenuButton').onclick = () => showMenu(!menu);
-    $('obbyLock').onclick = e => { e.currentTarget.blur(); shiftLock(!lock); };
+    document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
     $('obbyShiftSetting').onclick = () => lockSetting(!allowLock);
     $('obbyResume').onclick = () => showMenu(false);
     $('obbyReset').onclick = () => { showMenu(false); die(); };
