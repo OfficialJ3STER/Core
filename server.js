@@ -16,6 +16,7 @@ const app = express();
 app.set('trust proxy', 1);
 // studio saves are bigger than everything else
 app.use('/api/projects', express.json({ limit: '1600kb' }));
+app.use('/api/toolbox', express.json({ limit: '400kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 const gizmo = fs.readFileSync(path.join(path.dirname(require.resolve('three/build/three.min.js')), '../examples/js/controls/TransformControls.js'), 'utf8')
@@ -391,6 +392,36 @@ app.delete('/api/projects/:id/publish', signedIn(async (req, res, me) => {
 app.delete('/api/projects/:id', signedIn(async (req, res, me) => {
   const id = Number(req.params.id);
   if (Number.isInteger(id) && id > 0 && id < 2147483647) await pool.query('DELETE FROM projects WHERE id=$1 AND user_id=$2', [id, me.id]);
+  res.json({});
+}));
+
+// The Toolbox: models and scripts shared between players
+app.get('/api/toolbox', signedIn(async (req, res, me) => {
+  const q = String(req.query.q || '').slice(0, 40).toLowerCase();
+  const { rows } = await pool.query(
+    `SELECT t.id,t.name,t.kind,u.username AS author,(t.user_id=$2 OR $3) AS removable FROM toolbox_items t JOIN users u ON u.id=t.user_id
+     WHERE NOT coalesce(u.banned,false) AND (strpos(lower(t.name),$1)>0 OR $1='') ORDER BY t.id DESC LIMIT 60`, [q, me.id, !!me.is_admin]);
+  res.json({ items: rows });
+}));
+app.get('/api/toolbox/:id', signedIn(async (req, res) => {
+  const r = await pool.query('SELECT t.parts FROM toolbox_items t JOIN users u ON u.id=t.user_id WHERE t.id=$1 AND NOT coalesce(u.banned,false)', [projectId(req)]);
+  if (!r.rowCount) return res.status(404).json({ error: 'That item was removed.' });
+  res.json(r.rows[0]);
+}));
+app.post('/api/toolbox', signedIn(async (req, res, me) => {
+  const { name, parts: list } = req.body || {};
+  const parts = cleanParts(list);
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 40 || !parts || !parts.length)
+    return res.status(400).json({ error: "Couldn't upload that." });
+  const kind = parts.every(p => SCRIPTS.includes(p.shape)) ? 'script' : 'model';
+  const r = await pool.query(
+    `INSERT INTO toolbox_items (user_id,name,kind,parts) SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM toolbox_items WHERE user_id=$1) < 50`,
+    [me.id, name.trim(), kind, JSON.stringify(parts)]);
+  if (!r.rowCount) return res.status(409).json({ error: 'You can upload up to 50 items. Remove one first.' });
+  res.json({});
+}));
+app.delete('/api/toolbox/:id', signedIn(async (req, res, me) => {
+  await pool.query('DELETE FROM toolbox_items WHERE id=$1 AND (user_id=$2 OR $3)', [projectId(req), me.id, !!me.is_admin]);
   res.json({});
 }));
 

@@ -90,11 +90,12 @@ dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
 #band{position:absolute;border:1px solid #4da3ff;background:#4da3ff33;pointer-events:none;z-index:2}
 #props{display:grid;grid-template-columns:90px 1fr;grid-auto-rows:min-content;gap:1px;align-content:start}
 #props span{background:#1d1e22;padding:5px 10px;overflow-wrap:anywhere;box-shadow:0 0 0 1px #33353b}
-#toolbox{padding:8px}
-#toolbox h4{margin:4px 0 6px;font-size:11px;color:#989ba3;text-transform:uppercase}
-#toolbox div{display:grid;grid-template-columns:repeat(auto-fill,minmax(95px,1fr));gap:5px;margin-bottom:8px}
-#toolbox button{background:#2a2c31;border-radius:4px;padding:8px 6px;text-align:left}
-#toolbox button:hover{background:#383b42}
+#toolbox{padding:8px;display:flex;flex-direction:column;gap:6px}
+#tbNote{margin:0;color:#989ba3}
+#tbList{list-style:none;margin:0;padding:0}
+#tbList li{display:flex;gap:4px;margin-bottom:5px}
+#tbList button{background:#2a2c31;border-radius:4px;padding:6px 8px;text-align:left}
+#tbList li button:first-child{flex:1;min-width:0;overflow-wrap:anywhere}
 #output{font:12px Consolas,monospace;padding:4px 8px;user-select:text;white-space:pre-wrap}
 #output .error{color:#ff8080}#output .warn{color:#ffc466}
 #code{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;background:#141518}
@@ -146,7 +147,7 @@ dialog .row{display:flex;justify-content:flex-end;gap:14px;margin-top:14px}
 <textarea id="source" spellcheck="false" aria-label="Script code" maxlength="20000"></textarea></div></div>
 <div class="sizer" data-side="right"></div><aside class="dock" id="dockRight" aria-label="Right panels"></aside>
 </div>
-<section class="panel" data-panel="toolbox"><h3>Toolbox</h3><div id="toolbox"><h4>Parts</h4><div><button data-add="block">◼ Block</button><button data-add="ball">● Ball</button><button data-add="cylinder">▮ Cylinder</button><button data-add="wedge">◢ Wedge</button><button data-add="spawn">⬢ Spawn</button></div><h4>Lights</h4><div><button data-add="pointlight">💡 Point light</button><button data-add="spotlight">🔦 Spotlight</button></div><h4>Scripts</h4><div><button data-script="script">📜 Script</button><button data-script="localscript">📘 LocalScript</button><button data-script="modulescript">📦 ModuleScript</button></div></div></section>
+<section class="panel" data-panel="toolbox"><h3>Toolbox</h3><div id="toolbox"><input id="tbName" maxlength="40" placeholder="Name" aria-label="Name for upload"><button id="tbUpload" class="primary">Upload selection</button><p id="tbNote" role="status"></p><input id="tbSearch" placeholder="Search Toolbox" aria-label="Search Toolbox"><ul id="tbList"></ul></div></section>
 <section class="panel" data-panel="explorer"><h3>Explorer</h3><div id="tree"></div></section>
 <section class="panel" data-panel="properties"><h3>Properties</h3><div id="props"></div></section>
 <section class="panel" data-panel="output"><h3>Output</h3><div id="output" role="log"></div></section>

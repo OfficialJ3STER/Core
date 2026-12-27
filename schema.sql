@@ -58,3 +58,12 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS published jsonb;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS published_at timestamptz;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS offsale_items (item text PRIMARY KEY);
+
+CREATE TABLE IF NOT EXISTS toolbox_items (
+  id serial PRIMARY KEY,
+  user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  kind text NOT NULL,
+  parts jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

@@ -51,6 +51,7 @@ async function showHome() {
 
 let current = 0, saving = false, leaving = false;
 async function openProject(p) {
+  toolbox();
   let project;
   try { project = await api('/api/projects/' + p.id); }
   catch (e) { tab = 'mine'; await showHome(); $('homeErr').textContent = e.message; return; }
@@ -254,8 +255,6 @@ Editor.onSave = save;
 $('save').onclick = save;
 $('snap').onchange = () => { Editor.setSnap($('snap').checked); $('snap').blur(); };
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { b.blur(); Editor.setMode(b.dataset.mode); });
-document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { b.blur(); closeCode(); Editor.add(b.dataset.add); });
-document.querySelectorAll('[data-script]').forEach(b => b.onclick = () => { b.blur(); closeCode(); Editor.addScript(b.dataset.script); });
 $('dup').onclick = () => Editor.duplicate();
 $('remove').onclick = () => Editor.remove();
 $('undo').onclick = () => Editor.undo();
@@ -284,3 +283,36 @@ $('loginForm').onsubmit = async e => {
 
 if (window.CoreXApp !== true) screen('need');
 else api('/api/me').then(d => d.username ? signedIn(d) : screen('login')).catch(e => { screen('login'); $('loginErr').textContent = e.message; });
+
+// The Toolbox: models and scripts that players have uploaded
+let tbTimer;
+async function toolbox() {
+  try {
+    const { items } = await api('/api/toolbox?q=' + encodeURIComponent($('tbSearch').value));
+    $('tbList').replaceChildren(...items.map(it => {
+      const line = el('li'), add = el('button', '', `${it.name} · ${it.kind} by ${it.author}`);
+      add.title = 'Add to your game';
+      add.onclick = async () => {
+        try { const got = await api('/api/toolbox/' + it.id); closeCode(); Editor.place(got.parts); }
+        catch (e) { $('tbNote').textContent = e.message; }
+      };
+      line.append(add);
+      if (it.removable) {
+        const del = el('button', '', '✕'); del.title = 'Remove ' + it.name; del.setAttribute('aria-label', del.title);
+        del.onclick = async () => {
+          if (!confirm(`Remove "${it.name}" from the Toolbox?`)) return;
+          try { await api('/api/toolbox/' + it.id, 'DELETE'); toolbox(); } catch (e) { $('tbNote').textContent = e.message; }
+        };
+        line.append(del);
+      }
+      return line;
+    }));
+  } catch (e) { $('tbNote').textContent = e.message; }
+}
+$('tbSearch').oninput = () => { clearTimeout(tbTimer); tbTimer = setTimeout(toolbox, 300); };
+$('tbUpload').onclick = async () => {
+  const name = $('tbName').value.trim(), parts = Editor.capture();
+  if (!name || !parts.length) return $('tbNote').textContent = 'Select parts or a script, then type a name.';
+  try { await api('/api/toolbox', 'POST', { name, parts }); $('tbName').value = ''; $('tbNote').textContent = 'Uploaded. Everyone can use it now.'; toolbox(); }
+  catch (e) { $('tbNote').textContent = e.message; }
+};

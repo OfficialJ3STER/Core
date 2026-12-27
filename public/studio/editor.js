@@ -340,7 +340,28 @@ const Editor = (() => {
     }
     return the() && { kind: 'part', collide: sel[0].userData.collide, anchored: sel[0].userData.anchored, ...data(sel[0]), mat: sel[0].userData.mat };
   }
+  // Toolbox: what's selected, as a list that can be uploaded
+  function capture() {
+    if (picked && picked.script) { const x = picked.script; return [{ name: x.name, shape: x.type, source: x.source }]; }
+    return sel.filter(m => m.userData.shape !== 'spawn').map(data);
+  }
+  // puts an uploaded item in front of the camera, keeping its layout
+  function place(list) {
+    const solid = list.filter(d => d.pos && d.shape !== 'spawn' && d.shape !== 'lighting'), loose = list.filter(d => /script$/.test(d.shape));
+    const added = solid.reduce((n, d) => n + (d.scripts || []).length, loose.length);
+    if (parts.length + solid.length > 1000 || scriptCount() + added > 60 || lights() + solid.filter(d => Parts.isLight(d.shape)).length > 16)
+      return api.onNotice('That would go over the part, light or script limit.');
+    loose.forEach(d => globals.push({ name: unique(d.name), type: d.shape, source: d.source, in: 'server' }));
+    if (solid.length) {
+      const at = ahead(), mid = i => solid.reduce((n, d) => n + d.pos[i], 0) / solid.length;
+      const low = Math.min(...solid.map(d => d.pos[1] - d.size[1] / 2));
+      const shift = [Math.round(at.x - mid(0)), Math.round(at.y - low), Math.round(at.z - mid(2))];
+      select(solid.map(d => make({ ...d, name: unique(d.name), pos: d.pos.map((v, i) => v + shift[i]) })));
+    }
+    commit();
+  }
   const api = {
+    capture, place,
     onChange() {}, onSave() {}, onOpen() {}, onReload() {}, onNotice() {},
     add, addScript, duplicate, remove, undo, change, setMode, setSnap, focus, home, commit, tree, selectAll,
     mode: () => mode,
