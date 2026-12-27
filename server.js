@@ -442,6 +442,36 @@ app.delete('/api/toolbox/:id', signedIn(async (req, res, me) => {
   res.json({});
 }));
 
+// Reports from players, read on the Admin page
+app.post('/api/reports', signedIn(async (req, res, me) => {
+  const { target, reason, note, game } = req.body || {};
+  const text = (v, n) => String(v || '').slice(0, n);
+  if (!text(reason, 60)) return res.status(400).json({ error: 'Pick a reason.' });
+  let who = null;
+  if (target) {
+    who = (await pool.query('SELECT id FROM users WHERE lower(username)=lower($1)', [text(target, 20)])).rows[0];
+    if (!who || who.id === me.id) return res.status(400).json({ error: "Couldn't find that player." });
+  }
+  const r = await pool.query(
+    `INSERT INTO reports (reporter_id,target_id,reason,note,game) SELECT $1,$2,$3,$4,$5
+     WHERE (SELECT count(*) FROM reports WHERE reporter_id=$1 AND created_at > now() - interval '1 day') < 20`,
+    [me.id, who && who.id, text(reason, 60), text(note, 300), text(game, 40)]);
+  if (!r.rowCount) return res.status(429).json({ error: "You've sent a lot of reports today. Try again tomorrow." });
+  res.json({});
+}));
+app.get('/api/admin/reports', signedIn(async (req, res, me) => {
+  if (!me.is_admin) return res.status(403).json({ error: 'Admins only.' });
+  const { rows } = await pool.query(
+    `SELECT r.id,a.username AS reporter,coalesce(b.username,'the game') AS target,r.reason,r.note,r.game,r.created_at AS at
+     FROM reports r JOIN users a ON a.id=r.reporter_id LEFT JOIN users b ON b.id=r.target_id ORDER BY r.id DESC LIMIT 100`);
+  res.json({ reports: rows });
+}));
+app.delete('/api/admin/reports/:id', signedIn(async (req, res, me) => {
+  if (!me.is_admin) return res.status(403).json({ error: 'Admins only.' });
+  await pool.query('DELETE FROM reports WHERE id=$1', [projectId(req)]);
+  res.json({});
+}));
+
 // Admin tools. Make someone an admin in the Neon SQL editor:
 //   UPDATE users SET is_admin = true WHERE lower(username) = lower('theirname');
 const adminOnly = fn => signedIn(async (req, res, me) => {

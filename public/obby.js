@@ -448,9 +448,13 @@ const Obby = (() => {
     box.dataset.rows = key;
     box.replaceChildren(...rows.map(x => {
       const li = document.createElement('li'), a = document.createElement('span');
-      a.textContent = x.you ? x.name + ' (you)' : x.shown; li.append(a);
+      a.textContent = x.you ? x.name + ' (you)' : x.shown;
+      const face = document.createElement('i'); face.textContent = x.name[0].toUpperCase(); li.append(face, a);
       if (!x.you) {
-        const add = document.createElement('button'); add.className = 'btn alt';
+        const flag = document.createElement('button'); flag.textContent = '⚑'; flag.title = 'Report ' + x.name; flag.setAttribute('aria-label', flag.title);
+        flag.onclick = () => { tab('report'); $('repWho').value = x.name; };
+        li.append(flag);
+        const add = document.createElement('button');
         add.textContent = asked.has(x.name) ? 'Sent' : 'Add friend'; add.disabled = asked.has(x.name);
         add.onclick = async () => {
           const r = await fetch('/api/friends/' + encodeURIComponent(x.name), { method: 'POST' }).catch(() => null);
@@ -462,8 +466,21 @@ const Obby = (() => {
     }));
   }
   function tab(name) {
-    $('obbyPlayers').hidden = name !== 'people'; $('obbySettings').hidden = name !== 'settings';
+    for (const [key, id] of [['people', 'obbyPlayers'], ['settings', 'obbySettings'], ['report', 'obbyReport'], ['help', 'obbyHelp']]) $(id).hidden = name !== key;
+    if (name === 'report') {
+      $('repStatus').textContent = '';
+      $('repWho').replaceChildren(...players().filter(x => !x.you).map(x => new Option(x.name, x.name)), new Option('This game', ''));
+    }
     document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === name));
+  }
+
+  async function report() {
+    $('repSend').disabled = true;
+    try {
+      await api('/api/reports', 'POST', { target: $('repWho').value, reason: $('repWhy').value, note: $('repNote').value, game: custom() ? level3.name : game });
+      $('repNote').value = ''; $('repStatus').textContent = 'Report sent. An admin will look at it.';
+    } catch (e) { $('repStatus').textContent = e.message; }
+    $('repSend').disabled = false;
   }
 
   function respawn() {
@@ -700,6 +717,7 @@ const Obby = (() => {
         return;
       }
       if (menu) {
+        if (['TEXTAREA', 'SELECT', 'INPUT'].includes(e.target.tagName)) return;
         const key = { KeyL: 'obbyLeave', KeyR: 'obbyReset' }[e.code];
         if (key && !e.repeat) $(key).click();
         return;
@@ -722,6 +740,7 @@ const Obby = (() => {
     addEventListener('mousemove', e => { if (running && !menu && document.pointerLockElement) turn(e.movementX, e.movementY); });
     $('obbyMenuButton').onclick = () => showMenu(!menu);
     document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
+    $('repSend').onclick = report;
     $('obbyShiftSetting').onclick = () => lockSetting(!allowLock);
     $('obbyResume').onclick = () => showMenu(false);
     $('obbyReset').onclick = () => { showMenu(false); die(); };
@@ -782,7 +801,7 @@ const Obby = (() => {
     model = Avatar.build(look); model.scale.setScalar(SCALE); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
     Light.mark(scene);
     p = new THREE.Vector3(); v = new THREE.Vector3();
-    $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); showMenu(false); restart();
+    $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); tab('people'); showMenu(false); restart();
     model.rotation.y = Math.PI;
     if (custom()) startScripts(); else { scripts = null; $('obbyLog').replaceChildren(); }
     pitch = .4; dist = wanted = 11 * BIG; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);

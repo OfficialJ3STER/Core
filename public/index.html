@@ -3,14 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{margin:0}[hidden]{display:none!important}#obbyMenu>div{width:min(620px,94vw);border-radius:12px;text-align:left}
-#obbyMenu .tabs,#obbyMenu .keys{display:flex;gap:8px}
-#obbyMenu .tabs button{flex:1;padding:8px;background:none;border-bottom:3px solid transparent}
-#obbyMenu .tabs [aria-pressed="true"]{border-color:currentColor;font-weight:700}
-#obbyMenu .keys button{flex:1}
-#obbyPlayers,#obbySettings{min-height:200px;max-height:50vh;overflow:auto}
-#obbyPlayers li{align-items:center}
-#obbyBoard{position:absolute;right:8px;top:8px;z-index:3;background:#000a;color:#fff;border-radius:8px;border-collapse:collapse;font-size:13px;max-width:60vw;pointer-events:none}
+<style>body{margin:0}[hidden]{display:none!important}#obbyBoard{position:absolute;right:8px;top:8px;z-index:3;background:#000a;color:#fff;border-radius:8px;border-collapse:collapse;font-size:13px;max-width:60vw;pointer-events:none}
 #obbyBoard td,#obbyBoard th{padding:5px 10px;text-align:right;border-bottom:1px solid #fff2}
 #obbyBoard tr>:first-child{text-align:left;min-width:110px}
 </style>
@@ -139,14 +132,19 @@ img.pic,img#me{border-radius:50%;background:var(--side);border:1px solid var(--l
 #obbyJump{right:calc(20px + env(safe-area-inset-right,0px));width:88px;height:88px;color:#fff;font-weight:700;font-size:16px}
 #obbyWin{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:min(320px,90vw);background:var(--panel);padding:20px;text-align:center;border-radius:6px;box-shadow:0 8px 40px #0006}
 #obbyAim{position:absolute;left:50%;top:50%;width:10px;height:10px;margin:-5px;border:2px solid #fff;border-radius:50%;box-shadow:0 0 3px #000;pointer-events:none}
-#obbyMenu{position:absolute;inset:0;background:#0008;display:grid;place-items:center}
-#obbyMenu>div{width:min(340px,90vw);max-height:90%;overflow:auto;background:var(--panel);padding:18px;border-radius:6px;text-align:center}
-#obbyPlayers{list-style:none;padding:0;text-align:left}
-#obbyPlayers li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}
-#obbyAttack{position:absolute;right:calc(120px + env(safe-area-inset-right,0px));bottom:calc(24px + env(safe-area-inset-bottom,0px));width:88px;height:88px;border-radius:50%;background:#b3261ecc;color:#fff;font-weight:700;font-size:15px;touch-action:none}
-.game.sword i,.gamePage.sword i{background:linear-gradient(#2b3550 62%,#6fae5a 62%)}
-.game.sword i::before,.gamePage.sword i::before{left:47%;top:14%;width:7%;height:56%;background:#dfe7ea}
-.game.sword i::after,.gamePage.sword i::after{left:36%;top:62%;width:29%;height:7%;background:#ffb020}
+#obbyMenu{position:absolute;inset:0;z-index:30;background:#0006;display:grid;place-items:center;color:#fff}
+#obbyMenu>div{width:min(500px,94vw);max-height:92%;display:flex;flex-direction:column;gap:8px;background:#111215e6;border-radius:12px;padding:10px 16px 14px;color-scheme:dark}
+#obbyMenu button,#obbyMenu select,#obbyMenu textarea{font:inherit;color:#fff;background:#26282d;border:1px solid #ffffff1f;border-radius:8px;padding:8px 10px;cursor:pointer}
+#obbyMenu button:hover{background:#353840}
+#obbyMenu .tabs,#obbyMenu .keys{display:flex;gap:8px}
+#obbyMenu .tabs button{flex:1;background:none;border:0;border-bottom:2px solid #ffffff22;border-radius:0;color:#b9bcc2}
+#obbyMenu .tabs [aria-pressed="true"]{border-color:#fff;color:#fff;font-weight:700}
+#obbyMenu .keys button{flex:1;border-color:#ffffff66;background:none}
+.page{height:min(320px,48vh);overflow:auto;display:flex;flex-direction:column;gap:6px}
+#obbyPlayers{list-style:none;margin:0;padding:0}
+#obbyPlayers li{display:flex;align-items:center;gap:8px;background:#ffffff0d;border-radius:8px;padding:7px 10px;margin-bottom:5px}
+#obbyPlayers li i{width:28px;height:28px;border-radius:50%;background:#4a4d55;display:grid;place-items:center;font-style:normal;font-weight:700}
+#obbyPlayers li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .hud>#obbyMenuButton{background:none;padding:0;line-height:0}
 #obbyMenuButton img{width:40px;height:40px}
 #obbyHotbar{position:absolute;left:50%;bottom:calc(10px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;gap:6px}
@@ -254,6 +252,7 @@ header nav a{color:inherit;text-decoration:none}
 </div>
 <div id="adminView" hidden>
 <h1>Admin</h1>
+<div class="head"><h2>Reports</h2></div><div id="reports"></div>
 <div class="head"><h2>Limited items</h2></div>
 <form id="limForm" class="row set"><select id="limItem" aria-label="Item"></select><input id="limStock" type="number" min="1" placeholder="Copies to sell" aria-label="Copies to sell" required><input id="limPrice" type="number" min="1" placeholder="Price" aria-label="Price in Corium" required><button class="btn">Make limited</button><button type="button" class="btn alt" id="limOff">Make normal</button></form>
 <div class="head"><h2>Sell or take off sale</h2></div>
@@ -300,10 +299,12 @@ header nav a{color:inherit;text-decoration:none}
 <div id="obbyLog" role="log"></div>
 <table id="obbyBoard" aria-label="Player list"></table>
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div>
-<div class="tabs"><button data-tab="people" aria-pressed="true">People</button><button data-tab="settings" aria-pressed="false">Settings</button></div>
-<ul id="obbyPlayers"></ul>
-<div id="obbySettings" hidden><button class="btn alt" id="obbyShiftSetting"></button></div>
-<div class="keys"><button class="btn alt" id="obbyLeave">Leave (L)</button><button class="btn alt" id="obbyReset">Reset (R)</button><button class="btn" id="obbyResume">Resume (Esc)</button></div></div></div>
+<div class="tabs"><button data-tab="people" aria-pressed="true">People</button><button data-tab="settings" aria-pressed="false">Settings</button><button data-tab="report" aria-pressed="false">Report</button><button data-tab="help" aria-pressed="false">Help</button></div>
+<ul id="obbyPlayers" class="page"></ul>
+<div id="obbySettings" class="page" hidden><button id="obbyShiftSetting"></button></div>
+<div id="obbyReport" class="page" hidden><label for="repWho">Who?</label><select id="repWho"></select><label for="repWhy">Why?</label><select id="repWhy"><option>Bullying or harassment</option><option>Cheating</option><option>Inappropriate name or avatar</option><option>Inappropriate game content</option><option>Scam</option><option>Other</option></select><textarea id="repNote" maxlength="300" rows="3" placeholder="What happened?" aria-label="What happened?"></textarea><button id="repSend">Send report</button><p id="repStatus" role="status"></p></div>
+<div id="obbyHelp" class="page" hidden><p>Move: WASD or arrow keys</p><p>Jump: Space</p><p>Shift lock: Shift</p><p>Sword: 1 to take it out, click to swing</p><p>Menu: Esc</p></div>
+<div class="keys"><button id="obbyLeave">Leave (L)</button><button id="obbyReset">Reset (R)</button><button id="obbyResume">Resume (Esc)</button></div></div></div>
 <div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
 </div>
 <script src="vendor/three.min.js"></script>
@@ -420,7 +421,19 @@ async function openProfile(name){
   }catch(e){$('status').textContent=e.message}
 }
 $('seeProfile').onclick=()=>{const n=$('addName').value.trim();if(n)openProfile(n);else $('addName').focus()};
+async function loadReports(){
+  const {reports}=await api('/api/admin/reports');
+  $('reports').replaceChildren(...(reports.length?reports.map(r=>{
+    const row=document.createElement('div');row.className='row';
+    const text=document.createElement('span');text.style.flex='1';
+    text.textContent=`${r.reporter} reported ${r.target} for ${r.reason} (${r.game||'no game'}, ${new Date(r.at).toLocaleString()}) ${r.note}`;
+    const done=document.createElement('button');done.className='btn alt';done.textContent='Dismiss';
+    done.onclick=async()=>{await api('/api/admin/reports/'+r.id,'DELETE');loadReports()};
+    row.append(text,done);return row;
+  }):['No reports.']));
+}
 async function loadPlayers(){
+  loadReports().catch(()=>{$('reports').textContent="Couldn't load reports."});
   try{
     const {users}=await api('/api/admin/users?q='+encodeURIComponent($('find').value.trim()));
     $('players').replaceChildren(...users.map(u=>{

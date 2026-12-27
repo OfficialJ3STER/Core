@@ -67,3 +67,13 @@ CREATE TABLE IF NOT EXISTS toolbox_items (
   parts jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS reports (
+  id serial PRIMARY KEY,
+  reporter_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_id int REFERENCES users(id) ON DELETE CASCADE,
+  reason text NOT NULL,
+  note text NOT NULL DEFAULT '',
+  game text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
