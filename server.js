@@ -14,8 +14,11 @@ pool.on('error', e => console.error(e.message));
 
 const app = express();
 app.set('trust proxy', 1);
+// studio saves are bigger than everything else
+app.use('/api/projects', express.json({ limit: '600kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+app.get('/vendor/transform.js', (req, res) => res.sendFile(path.join(path.dirname(require.resolve('three/build/three.min.js')), '../examples/js/controls/TransformControls.js')));
 app.get('/vendor/three.min.js', (req, res) => res.sendFile(require.resolve('three/build/three.min.js')));
 
 const sha = t => crypto.createHash('sha256').update(t).digest('hex');
@@ -284,6 +287,50 @@ app.put('/api/wear', signedIn(async (req, res, me) => {
     return res.status(403).json({ error: "You don't own that." });
   await equip(pool, me.id, slot, item);
   res.json(await fresh(me.id));
+}));
+
+// CoreX studio projects. Each player only ever sees their own.
+const TEMPLATES = ['baseplate', 'grass', 'empty'];
+app.get('/api/projects', signedIn(async (req, res, me) => {
+  const { rows } = await pool.query('SELECT id,name,template,updated_at AS updated FROM projects WHERE user_id=$1 ORDER BY updated_at DESC', [me.id]);
+  res.json({ projects: rows });
+}));
+app.post('/api/projects', signedIn(async (req, res, me) => {
+  const { name, template } = req.body || {};
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 40) return res.status(400).json({ error: 'Give it a name of up to 40 characters.' });
+  if (!TEMPLATES.includes(template)) return res.status(400).json({ error: 'Unknown template.' });
+  const r = await pool.query(
+    `INSERT INTO projects (user_id,name,template) SELECT $1,$2,$3 WHERE (SELECT count(*) FROM projects WHERE user_id=$1) < 50
+     RETURNING id,name,template,updated_at AS updated`, [me.id, name.trim(), template]);
+  if (!r.rowCount) return res.status(409).json({ error: 'You can have up to 50 projects. Delete one first.' });
+  res.json(r.rows[0]);
+}));
+const SHAPES = ['block', 'ball', 'cylinder', 'wedge', 'spawn'];
+const projectId = req => { const id = Number(req.params.id); return Number.isInteger(id) && id > 0 && id < 2147483647 ? id : 0; };
+// Keep only the fields we know, with sensible values
+function cleanParts(list) {
+  if (!Array.isArray(list) || list.length > 1000) return null;
+  const vec = (v, min, max) => Array.isArray(v) && v.length === 3 && v.every(n => Number.isFinite(n) && n >= min && n <= max);
+  const ok = p => p && typeof p.name === 'string' && p.name.length >= 1 && p.name.length <= 40 && SHAPES.includes(p.shape) &&
+    /^#[0-9a-f]{6}$/i.test(p.color) && vec(p.pos, -2000, 2000) && vec(p.size, .1, 1024) && vec(p.rot, -360, 360);
+  return list.every(ok) ? list.map(({ name, shape, color, pos, size, rot, grid }) => ({ name, shape, color, pos, size, rot, grid: grid === true })) : null;
+}
+app.get('/api/projects/:id', signedIn(async (req, res, me) => {
+  const r = await pool.query('SELECT id,name,template,parts FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
+  res.json(r.rows[0]);
+}));
+app.put('/api/projects/:id', signedIn(async (req, res, me) => {
+  const parts = cleanParts((req.body || {}).parts);
+  if (!parts) return res.status(400).json({ error: "Couldn't save. A project can hold up to 1,000 parts." });
+  const r = await pool.query('UPDATE projects SET parts=$3, updated_at=now() WHERE id=$1 AND user_id=$2', [projectId(req), me.id, JSON.stringify(parts)]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
+  res.json({});
+}));
+app.delete('/api/projects/:id', signedIn(async (req, res, me) => {
+  const id = Number(req.params.id);
+  if (Number.isInteger(id) && id > 0 && id < 2147483647) await pool.query('DELETE FROM projects WHERE id=$1 AND user_id=$2', [id, me.id]);
+  res.json({});
 }));
 
 // Admin tools. Make someone an admin in the Neon SQL editor:

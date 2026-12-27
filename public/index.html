@@ -159,6 +159,7 @@ h1 img.check{width:24px;height:24px}
 .tabs .btn{margin:0;background:var(--muted)}
 .tabs .btn[aria-pressed="true"]{background:var(--go)}
 .card .lim{color:#e0a100;font-weight:700}
+header nav a{color:inherit;text-decoration:none}
 </style>
 </head>
 <body>
@@ -172,7 +173,7 @@ h1 img.check{width:24px;height:24px}
 <div id="app" hidden>
 <header class="edge">
 <span class="logo"><img src="icon.svg" alt="">CORE</span>
-<nav><button data-v="home">Games</button><button data-v="profile">Profile</button><button data-v="friends">Friends</button><button data-v="shop">Shop</button><button data-v="avatar">Avatar</button><button data-v="settings">Settings</button><button data-v="admin" class="adm" hidden>Admin</button></nav>
+<nav><button data-v="home">Games</button><button data-v="profile">Profile</button><button data-v="friends">Friends</button><button data-v="shop">Shop</button><button data-v="avatar">Avatar</button><button data-v="settings">Settings</button><a href="studio/">Create</a><button data-v="admin" class="adm" hidden>Admin</button></nav>
 <button class="coins" data-v="shop">◆ <span id="corium">0</span> Corium</button><button id="auth">Log out</button>
 </header>
 <div class="shell">

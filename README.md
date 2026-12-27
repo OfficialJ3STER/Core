@@ -18,3 +18,6 @@ Its source is in `app/`.
 
 ## Shop items
 Items are listed in `items.js` and drawn in `public/avatar.js`. Admins make items limited on the Admin page.
+
+## CoreX studio
+The studio lives in `public/studio/`. Its Windows app is `public/download/CoreX.exe` (source in `studio-app/`).

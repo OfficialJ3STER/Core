@@ -46,3 +46,11 @@ CREATE TABLE IF NOT EXISTS limited_items (
   price int NOT NULL,
   sold int NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS projects (
+  id serial PRIMARY KEY,
+  user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  template text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS parts jsonb;
