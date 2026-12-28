@@ -621,7 +621,12 @@ const GAMES={
 let gameId='sky-obby';
 async function loadGames(){
   try{
-    const {games}=await api('/api/games');
+    const {games,official={}}=await api('/api/games');
+    for(const [id,by] of Object.entries(official)){
+      const g=GAMES[id];if(!g)continue;
+      g.base=g.base||g.about;g.about=`${g.base} Made by ${by}.`;
+      $(id==='sky-obby'?'openObby':'openSword').querySelector('span').textContent='By '+by;
+    }
     for(const id of Object.keys(GAMES))if(/^p\d+$/.test(id))delete GAMES[id];
     $('madeGames').replaceChildren(...games.map(g=>{
       GAMES[g.id]={title:g.name,about:`Made by ${g.by} in CoreX.`};
@@ -657,10 +662,11 @@ $('openSword').onclick=()=>{location.hash='#/games/sword-arena'};
 setInterval(()=>{if(user&&view==="game"&&!document.hidden&&!$('app').hidden)loadOnline()},5000);
 $('playObby').onclick=async()=>{
   if(!inApp){openApp();$('getApp').hidden=false;return}
-  let level;
+  let level,remix;
   if(/^p\d+$/.test(gameId)){try{level=await api('/api/games/'+gameId)}catch(e){$('status').textContent=e.message;return}}
+  else try{remix=(await api('/api/games/'+gameId)).parts||undefined}catch(e){}
   $('app').hidden=true;
-  const ok=Obby.open({...me.look,...me.wear,hat:me.hat},user,()=>{$('app').hidden=!user},gameId,level);
+  const ok=Obby.open({...me.look,...me.wear,hat:me.hat},user,()=>{$('app').hidden=!user},gameId,level,remix);
   if(!ok){$('app').hidden=false;$('status').textContent="This device can't run 3D games."}
 };
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

@@ -77,3 +77,7 @@ CREATE TABLE IF NOT EXISTS reports (
   game text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- The built-in games are projects too, owned by the official account
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS official text;
+CREATE UNIQUE INDEX IF NOT EXISTS projects_official ON projects (official);

@@ -307,6 +307,30 @@ const Obby = (() => {
     checks.push({ b, spawn: new THREE.Vector3(x, y, z) });
   }
 
+  // The official account's published version of a built-in game. Parts behave by their name.
+  function remixLevel(list) {
+    solids = []; hazards = []; movers = []; spinners = []; checks = []; goal = {};
+    const speeds = [[1.4, 0], [1.9, 2], [2.3, 4]];
+    const inWorkspace = key => { for (let i = 0, f; i < 101 && (f = list.find(x => x.id === key)); i++) key = f.in; return !key || key === 'workspace'; };
+    for (const d of list) {
+      if (!d.size || d.shape === 'lighting' || /script$/.test(d.shape) || Parts.isLight(d.shape) || !inWorkspace(d.in)) continue;
+      // CoreX works bigger than these two games
+      const small = { ...d, pos: d.pos.map(n => n / 2.3), size: d.size.map(n => n / 2.3) };
+      const m = Parts.make(small); scene.add(m);
+      const b = { m, w: small.size[0] / 2, h: small.size[1] / 2, d: small.size[2] / 2 };
+      const kind = d.name.toLowerCase().replace(/[\s\d]+$/, '');
+      if (kind === 'lava') hazards.push(b);
+      else if (kind === 'spinner') spinners.push({ bar: b, speed: spinners.length % 2 ? -1.9 : 1.4 });
+      else if (kind !== 'decoration' && d.collide !== false) {
+        solids.push(b);
+        if (kind === 'mover') { const [speed, offset] = speeds[movers.length % 3]; movers.push({ b, speed, offset, x: m.position.x }); }
+        if (kind === 'finish') goal = b;
+        if (kind === 'checkpoint' || d.shape === 'spawn') checks.push({ b, spawn: new THREE.Vector3(m.position.x, m.position.y + b.h, m.position.z) });
+      }
+    }
+    if (!checks.length) checks.push({ b: null, spawn: new THREE.Vector3(0, 2, 0) });
+  }
+
   function level() {
     solids = []; hazards = []; movers = []; spinners = []; checks = [];
     check(0, 0, 0, 8, 8);
@@ -512,7 +536,7 @@ const Obby = (() => {
   function step() {
     clock += STEP;
     for (const m of movers) {
-      const x = Math.sin(clock * m.speed + m.offset) * 3.5, dx = x - m.b.m.position.x;
+      const x = (m.x || 0) + Math.sin(clock * m.speed + m.offset) * 3.5, dx = x - m.b.m.position.x;
       m.b.m.position.x = x;
       if (ground === m.b) p.x += dx;
     }
@@ -779,7 +803,7 @@ const Obby = (() => {
     $('obbyAgain').onclick = () => { restart(); grab(); };
   }
 
-  function open(look, user, done, which, custom3) {
+  function open(look, user, done, which, custom3, remix) {
     level3 = custom3 || null;
     game = which || 'sky-obby'; kills = deaths = 0; hp = 100; note = ''; swungAt = -9; walking = false;
     onExit = done; bestKey = 'core-obby-best:' + user; me = user; debris = [];
@@ -797,7 +821,7 @@ const Obby = (() => {
     ({ HALF, TALL, SPEED, JUMP, GRAVITY, SCALE } = size); BIG = custom() ? 2.3 : 1;
     cam.far = custom() ? 1200 : 200;
     held = 0; hotbar();
-    if (custom()) customLevel(); else if (arena()) arenaLevel(); else level();
+    if (custom()) customLevel(); else if (remix) remixLevel(remix); else if (arena()) arenaLevel(); else level();
     model = Avatar.build({ ...look, gear: null }); model.scale.setScalar(SCALE); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
     Light.mark(scene);
     p = new THREE.Vector3(); v = new THREE.Vector3();

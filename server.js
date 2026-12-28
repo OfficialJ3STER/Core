@@ -6,6 +6,7 @@ const path = require('path');
 const { Pool } = require('pg');
 const multiplayer = require('./mp');
 const ITEMS = require('./items');
+const OFFICIAL = require('./official');
 let mp;
 
 if (!process.env.DATABASE_URL) { console.error('Set DATABASE_URL to your Neon connection string.'); process.exit(1); }
@@ -110,15 +111,21 @@ app.get('/api/me', wrap(async (req, res) => {
 // Games: how many people are playing, and the games players have published
 const published = async id => (await pool.query(
   `SELECT p.name, p.published AS parts, u.username AS by FROM projects p JOIN users u ON u.id=p.user_id
-   WHERE p.id=$1 AND p.published IS NOT NULL AND NOT u.banned`, [id])).rows[0];
+   WHERE p.id=$1 AND p.published IS NOT NULL AND p.official IS NULL AND NOT u.banned`, [id])).rows[0];
 const publishedId = game => Number((/^p([1-9][0-9]{0,8})$/.exec(game) || [])[1]) || 0;
 app.get('/api/games', wrap(async (req, res) => {
   const { rows } = await pool.query(
     `SELECT 'p'||p.id AS id, p.name, u.username AS by FROM projects p JOIN users u ON u.id=p.user_id
-     WHERE p.published IS NOT NULL AND NOT u.banned ORDER BY p.published_at DESC LIMIT 60`);
-  res.json({ online: mp.online(), games: rows });
+     WHERE p.published IS NOT NULL AND p.official IS NULL AND NOT u.banned ORDER BY p.published_at DESC LIMIT 60`);
+  const made = await pool.query('SELECT p.official, u.username FROM projects p JOIN users u ON u.id=p.user_id WHERE p.official IS NOT NULL');
+  res.json({ online: mp.online(), games: rows, official: Object.fromEntries(made.rows.map(r => [r.official, r.username])) });
 }));
 app.get('/api/games/:game', wrap(async (req, res) => {
+  // a built-in game: parts is null until the official account publishes its own version
+  if (Object.hasOwn(OFFICIAL, req.params.game)) {
+    const own = (await pool.query('SELECT published AS parts FROM projects WHERE official=$1', [req.params.game])).rows[0];
+    return res.json({ parts: own ? own.parts : null });
+  }
   const g = publishedId(req.params.game) && await published(publishedId(req.params.game));
   if (!g) return res.status(404).json({ error: "That game isn't published." });
   res.json(g);
@@ -227,7 +234,7 @@ app.get('/api/users/:name', signedIn(async (req, res, me) => {
   const relation = u.id === me.id ? 'self' : !link ? 'none' : link.accepted ? 'friend' : link.sent ? 'outgoing' : 'incoming';
   const close = relation === 'self' || relation === 'friend';
   const n = await pool.query('SELECT count(*)::int AS n FROM friendships WHERE accepted AND $1 IN (requester_id,addressee_id)', [u.id]);
-  const games = await pool.query("SELECT 'p'||id AS id, name FROM projects WHERE user_id=$1 AND published IS NOT NULL ORDER BY published_at DESC LIMIT 12", [u.id]);
+  const games = await pool.query("SELECT COALESCE(official,'p'||id) AS id, name FROM projects WHERE user_id=$1 AND (published IS NOT NULL OR official IS NOT NULL) ORDER BY official, published_at DESC LIMIT 12", [u.id]);
   const lim = await limiteds(), mine = await owned(u.id);
   const wearing = [u.hat, ...Object.values(u.wear || {})].filter(id => Object.hasOwn(ITEMS, id || '')).map(id => ({
     id, name: ITEMS[id].name, slot: ITEMS[id].slot, price: lim[id] ? lim[id].price : ITEMS[id].price,
@@ -428,16 +435,18 @@ app.put('/api/projects/:id', signedIn(async (req, res, me) => {
 }));
 // Publishing puts a copy on Core. Saving later doesn't change it until you publish again.
 app.post('/api/projects/:id/publish', signedIn(async (req, res, me) => {
-  const r = await pool.query('UPDATE projects SET published=parts, published_at=now() WHERE id=$1 AND user_id=$2 AND parts IS NOT NULL', [projectId(req), me.id]);
+  const r = await pool.query('UPDATE projects SET published=parts, published_at=now() WHERE id=$1 AND user_id=$2 AND parts IS NOT NULL RETURNING official', [projectId(req), me.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Save the project first.' });
-  res.json({ game: 'p' + projectId(req) });
+  res.json({ game: r.rows[0].official || 'p' + projectId(req) });
 }));
 app.delete('/api/projects/:id/publish', signedIn(async (req, res, me) => {
-  const r = await pool.query('UPDATE projects SET published=NULL WHERE id=$1 AND (user_id=$2 OR $3)', [projectId(req), me.id, !!me.is_admin]);
-  if (r.rowCount) mp.close('p' + projectId(req));
+  const r = await pool.query('UPDATE projects SET published=NULL WHERE id=$1 AND (user_id=$2 OR $3) RETURNING official', [projectId(req), me.id, !!me.is_admin]);
+  if (r.rowCount) mp.close(r.rows[0].official || 'p' + projectId(req));
   res.json({});
 }));
 app.delete('/api/projects/:id', signedIn(async (req, res, me) => {
+  const kept = await pool.query('SELECT 1 FROM projects WHERE id=$1 AND user_id=$2 AND official IS NOT NULL', [projectId(req), me.id]);
+  if (kept.rowCount) return res.status(409).json({ error: "This is one of Core's own games, so it can't be deleted." });
   const id = Number(req.params.id);
   if (Number.isInteger(id) && id > 0 && id < 2147483647) await pool.query('DELETE FROM projects WHERE id=$1 AND user_id=$2', [id, me.id]);
   res.json({});
@@ -608,8 +617,20 @@ async function syncAdmins() {
   console.log('Admins: ' + (r.rows.filter(u => u.is_admin).map(u => u.username).join(', ') || 'none'));
 }
 
+// Gives the official account the built-in games as projects, once. They stay with that
+// account even if it is renamed.
+async function syncOfficial() {
+  const owner = process.env.OFFICIAL_USERNAME || 'Core';
+  for (const [id, game] of Object.entries(OFFICIAL)) {
+    await pool.query(
+      `INSERT INTO projects (user_id,name,template,parts,official) SELECT id,$2,'baseplate',$3,$1 FROM users WHERE lower(username)=lower($4)
+       ON CONFLICT (official) DO NOTHING`, [id, game.name, JSON.stringify(game.parts()), owner]);
+  }
+}
+
 const port = process.env.PORT || 3000;
 pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'))
   .then(syncAdmins)
+  .then(syncOfficial)
   .then(() => { mp = multiplayer(app.listen(port, () => console.log('Core running on port ' + port)), currentUser, async game => !!(publishedId(game) && await published(publishedId(game)))); })
   .catch(e => { console.error(e.message); process.exit(1); });
