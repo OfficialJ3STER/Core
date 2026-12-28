@@ -332,24 +332,37 @@ const Avatar = (() => {
   // a sleeve, cuff or belt: the same shape as the part between two heights, a little bigger
   const band = (rings, low, high, swell) => loft([low, ...rings.map(r => r[0]).filter(y => y > low && y < high), high].map(y => [y, ...at(rings, y)]), -Math.PI, Math.PI * 2, swell);
 
-  // drifting sparkles around the angel wings
+  // white star sparkles that float up between the angel wings, with two glints on the wings
   function sparkles(g) {
-    const c = document.createElement('canvas'); c.width = c.height = 64;
-    const x = c.getContext('2d'), glow = x.createRadialGradient(32, 32, 2, 32, 32, 30);
-    glow.addColorStop(0, '#ffffff'); glow.addColorStop(.3, '#ffe58a'); glow.addColorStop(1, 'rgba(255,190,60,0)');
-    x.fillStyle = glow;
-    x.beginPath(); [[32, 0], [38, 26], [64, 32], [38, 38], [32, 64], [26, 38], [0, 32], [26, 26]].forEach(([a, b]) => x.lineTo(a, b)); x.fill();
-    const map = new THREE.CanvasTexture(c);
-    const bits = Array.from({ length: 44 }, (_, i) => {
+    const star = (core, edge) => {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d');
+      // a solid eight-point star: white in the middle, tinted at the tips so it shows on white pages too
+      const fill = x.createRadialGradient(32, 32, 2, 32, 32, 30);
+      fill.addColorStop(0, core); fill.addColorStop(.15, core); fill.addColorStop(.7, edge);
+      x.fillStyle = fill; x.beginPath();
+      for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8, r = i % 2 ? 12 : 31; x.lineTo(32 + Math.sin(a) * r, 32 - Math.cos(a) * r); }
+      x.fill();
+      return new THREE.CanvasTexture(c);
+    };
+    const white = star('#ffffff', '#bcc3e6'), blue = star('#ffffff', '#8f9cff');
+    const make = (map, data) => {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false }));
-      const side = i % 2 ? 1 : -1, out = (i * .618) % 1;
-      s.userData = { x: side * (.55 + out * 2), y: 1.9 + ((i * .377) % 1) * 1.9 + out * .5, z: -.65 - out * .55 + (i % 3 - 1) * .2, at: (i * .7548) % 1, size: .15 + ((i * .43) % 1) * .2 };
-      g.add(s); return s;
+      s.userData = data; g.add(s); return s;
+    };
+    const bits = Array.from({ length: 26 }, (_, i) => {
+      const u = (i * .618) % 1, v = (i * .7548) % 1;
+      return make(i % 4 === 3 ? blue : white, { x: (u - .5) * 2.3, y: 2.9 + ((i * .377) % 1) * .7, z: -.8 - v * .3, at: v, size: .26 + ((i * .43) % 1) * .36 });
     });
-    const move = t => bits.forEach(s => {
-      const u = s.userData, life = (t * .45 + u.at) % 1, shine = Math.sin(life * Math.PI);
-      s.position.set(u.x + Math.sin(t * 1.7 + u.at * 9) * .08, u.y - life * .8, u.z);
-      s.material.opacity = shine; s.scale.setScalar(u.size * (.5 + shine));
+    const glints = [-1, 1].map(side => make(blue, { x: side * 2.05, y: 3.75, z: -.55, at: side > 0 ? .5 : 0, size: .42, still: true }));
+    const move = t => [...bits, ...glints].forEach(s => {
+      const u = s.userData, life = (t * (u.still ? .6 : .22) + u.at) % 1, shine = Math.sin(life * Math.PI);
+      // they rise and spread out as they go, twinkling
+      if (u.still) s.position.set(u.x, u.y, u.z);
+      else s.position.set(u.x * (.6 + life * .6) + Math.sin(t * 1.3 + u.at * 9) * .07, u.y + life * 1.5, u.z);
+      s.material.opacity = Math.min(1, shine * 1.5);
+      s.material.rotation = u.at * 3 + t * .4;
+      s.scale.setScalar(u.size * (.55 + shine * .6));
     });
     move(0);
     return move;
@@ -377,7 +390,14 @@ const Avatar = (() => {
     const before = g.children.length;
     const headless = c.headpart === 'headless';
     if (headless) head.forEach(m => { m.visible = false; });
-    else { hair(c.hair, add); hat(c.hat, add); }
+    // hats and hair still sit where the head would be, so they float above a headless neck
+    hair(c.hair, add); hat(c.hat, add);
+    // face accessories are normally painted on the head, so give them a shape of their own
+    if (headless && c.face === 'shades') {
+      [-1, 1].forEach(x => { add(block(.34, .17, .07, .04), '#15171c', x * .21, 3.73, .45); add(block(.05, .05, .5, .02), '#15171c', x * .41, 3.77, .23); });
+      add(block(.14, .045, .05, .015), '#15171c', 0, 3.77, .45);
+    }
+    if (headless && c.face === 'mustache') [-1, 1].forEach(x => { add(block(.27, .09, .08, .04), '#4a2c17', x * .12, 3.48, .45).rotation.z = -x * .3; });
     head.push(...g.children.slice(before));
     // body: square torso, with arms and legs half its width
     const start = g.children.length;
