@@ -94,6 +94,28 @@ app.post('/api/login', limit, wrap(async (req, res) => {
   await startSession(req, res, user);
 }));
 
+// Quick sign in. A logged in device asks for a code, and typing it on another device logs
+// that one in. Codes are random, last five minutes and work once.
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // nothing that looks like 0, O, 1 or I
+app.post('/api/quick-code', wrap(async (req, res) => {
+  const me = await currentUser(req);
+  if (!me) return res.status(401).json({ error: 'Log in first.' });
+  const code = Array.from({ length: 8 }, () => CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)]).join('');
+  // one code per account: a new one replaces the old one
+  await pool.query(
+    `INSERT INTO quick_codes (user_id,code_hash,expires_at) VALUES ($1,$2,now()+interval '5 minutes')
+     ON CONFLICT (user_id) DO UPDATE SET code_hash=$2, expires_at=now()+interval '5 minutes'`, [me.id, sha(code)]);
+  res.json({ code, seconds: 300 });
+}));
+app.post('/api/quick-login', limit, wrap(async (req, res) => {
+  const code = String((req.body || {}).code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const used = await pool.query('DELETE FROM quick_codes WHERE code_hash=$1 AND expires_at>now() RETURNING user_id', [sha(code)]);
+  const user = used.rowCount && (await pool.query('SELECT * FROM users WHERE id=$1', [used.rows[0].user_id])).rows[0];
+  if (!user) return res.status(401).json({ error: "That code is wrong or has run out." });
+  if (user.banned) return res.status(403).json({ error: 'This account is banned.' });
+  await startSession(req, res, user);
+}));
+
 app.post('/api/logout', wrap(async (req, res) => {
   const t = token(req);
   const u = await currentUser(req);
@@ -213,6 +235,7 @@ app.post('/api/password', limit, signedIn(async (req, res, me) => {
   // Sign out every other device
   mp.kick(me.id);
   await pool.query('DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2', [me.id, sha(token(req))]);
+  await pool.query('DELETE FROM quick_codes WHERE user_id=$1', [me.id]);
   res.json({});
 }));
 
@@ -314,6 +337,7 @@ app.post('/api/bundle/:id', signedIn(async (req, res, me) => {
 app.post('/api/shop/:item', signedIn(async (req, res, me) => {
   const { item } = req.params;
   if (!Object.hasOwn(ITEMS, item)) return res.status(404).json({ error: 'Unknown item.' });
+  if (Object.values(ITEMS.BUNDLES).some(b => b.items.includes(item))) return res.status(409).json({ error: 'That only comes in a bundle.' });
   const db = await pool.connect();
   const fail = async error => { await db.query('ROLLBACK'); res.status(409).json({ error }); };
   try {

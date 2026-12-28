@@ -81,3 +81,10 @@ CREATE TABLE IF NOT EXISTS reports (
 -- The built-in games are projects too, owned by the official account
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS official text;
 CREATE UNIQUE INDEX IF NOT EXISTS projects_official ON projects (official);
+
+-- Quick sign in: a short-lived, single-use code made on a device that is already logged in
+CREATE TABLE IF NOT EXISTS quick_codes (
+  user_id int PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code_hash text NOT NULL UNIQUE,
+  expires_at timestamptz NOT NULL
+);
