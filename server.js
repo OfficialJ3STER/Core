@@ -424,15 +424,15 @@ function cleanParts(list) {
   const out = [];
   for (const p of list) {
     if (!named(p)) return null;
-    const place = typeof p.in === 'string' && /^(workspace|replicated|server|startergui|[fp][a-z0-9]{1,10})$/.test(p.in);
+    const place = typeof p.in === 'string' && /^(workspace|replicated|server|startergui|starterpack|[fp][a-z0-9]{1,10})$/.test(p.in);
     if (['frame', 'textlabel', 'textbutton'].includes(p.shape)) {
       if (out.filter(o => 'w' in o).length >= 100 || !/^#[0-9a-f]{6}$/i.test(p.color) || !num(p.x, -2000, 2000) || !num(p.y, -2000, 2000) || !num(p.w, 1, 2000) || !num(p.h, 1, 2000)) return null;
       out.push({ name: p.name, shape: p.shape, color: p.color, x: p.x, y: p.y, w: p.w, h: p.h, text: String(p.text || '').slice(0, 200) });
       continue;
     }
-    if (p.shape === 'folder') {
-      if (!/^f[a-z0-9]{1,10}$/.test(p.id) || out.filter(o => o.shape === 'folder').length >= 100) return null;
-      out.push({ name: p.name, shape: 'folder', id: p.id, ...(place && { in: p.in }) });
+    if (p.shape === 'folder' || p.shape === 'tool') {
+      if (!/^f[a-z0-9]{1,10}$/.test(p.id) || out.filter(o => o.shape === 'folder' || o.shape === 'tool').length >= 100) return null;
+      out.push({ name: p.name, shape: p.shape, id: p.id, ...(place && { in: p.in }) });
       continue;
     }
     if (SCRIPTS.includes(p.shape)) { // a script that isn't inside a part
@@ -446,7 +446,9 @@ function cleanParts(list) {
     if (light && !(num(p.brightness, 0, 10) && num(p.range, 1, 120) && num(p.angle, 10, 160) && ++lights <= 16)) return null;
     if (p.scripts !== undefined && !(Array.isArray(p.scripts) && p.scripts.every(script))) return null;
     if (p.shape !== 'lighting' && ++parts > 1000) return null;
-    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(/^p[a-z0-9]{1,10}$/.test(p.id) && { id: p.id }), ...(place && p.in !== 'workspace' && { in: p.in }), ...(p.collide === false && { collide: false }), ...(p.anchored === false && { anchored: false }),
+    if (['transparency', 'reflectance'].some(k => p[k] !== undefined && !num(p[k], 0, 1))) return null;
+    out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(/^p[a-z0-9]{1,10}$/.test(p.id) && { id: p.id }), ...(place && p.in !== 'workspace' && { in: p.in }), ...(p.collide === false && { collide: false }), ...(p.transparency && { transparency: p.transparency }), ...(p.reflectance && { reflectance: p.reflectance }),
+      ...(p.castShadow === false && { castShadow: false }), ...(p.canTouch === false && { canTouch: false }), ...(p.anchored === false && { anchored: false }),
       ...(p.mat && { mat: p.mat }), ...(light && { brightness: p.brightness, range: p.range, angle: p.angle }),
       ...(p.scripts && p.scripts.length && { scripts: p.scripts.map(s => ({ name: s.name, type: s.type, source: s.source })) }) });
   }

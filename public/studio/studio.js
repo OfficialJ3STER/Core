@@ -121,6 +121,7 @@ const ICONS = {
   frame: svg('<path d="M2 3h12v10H2z" opacity=".7"/>', '#8fb8ff'), textlabel: svg('<path d="M3 3h10v3H9v7H7V6H3z"/>', '#e6e7ea'), textbutton: svg('<rect x="1" y="5" width="14" height="7" rx="3"/>', '#4da3ff'),
   terrain: svg('<path d="M0 14l5-9 3 5 2-3 6 7z"/>', '#6cc24a'),
   folder: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
+  tool: svg('<path d="M11 1h4v4l-7 7-4-4z"/><path d="M3 9l4 4-2 2-4-4z" opacity=".6"/>', '#ffb020'),
   root: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
   block: svg('<path d="M8 1l6 3-6 3-6-3z"/><path d="M2 5l5.5 3v7L2 12zM14 5L8.500 8v7l5.500-3z" opacity=".65"/>', '#8fb8ff'),
   ball: svg('<circle cx="8" cy="8" r="7"/><circle cx="5.5" cy="5.5" r="2" fill="#fff" opacity=".6"/>', '#ff8a8a'),
@@ -190,7 +191,8 @@ function panels() {
     el('span', '', 'Color'), cell(input('color', d.color, 'Color', v => Editor.change('color', v))),
     ...(light ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range'), ...(d.shape === 'spotlight' ? number(d, 'angle', 'Angle') : [])]
       : [el('span', '', 'Material'), cell(choose(d.mat, Parts.MATERIALS, 'Material', v => Editor.change('mat', v)))]),
-    ...(light ? [] : [['collide', 'CanCollide'], ['anchored', 'Anchored']].flatMap(([key, label]) => {
+    ...(light ? [] : [...number(d, 'transparency', 'Transparency'), ...number(d, 'reflectance', 'Reflectance')]),
+    ...(light ? [] : [['collide', 'CanCollide'], ['anchored', 'Anchored'], ['canTouch', 'CanTouch'], ['castShadow', 'CastShadow']].flatMap(([key, label]) => {
       const box = input('checkbox', '', label, () => Editor.change(key, box.checked)); box.checked = d[key];
       return [el('span', '', label), cell(box)];
     })),
@@ -198,7 +200,7 @@ function panels() {
     el('span', '', 'Shape'), el('span', '', d.shape));
 }
 // The Explorer: click selects, Ctrl or Shift click selects more, double-click opens a script, + inserts
-const TYPES = { frame: 'Frame', textlabel: 'TextLabel', textbutton: 'TextButton', terrain: 'Terrain', folder: 'Folder', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
+const TYPES = { frame: 'Frame', textlabel: 'TextLabel', textbutton: 'TextButton', terrain: 'Terrain', folder: 'Folder', tool: 'Tool', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
 let lastClick = { row: -1, at: 0 };
 $('tree').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -237,7 +239,7 @@ function check() {
   lua.lua_close(L);
 }
 const KEYWORDS = 'and break do else elseif end false for function if in local nil not or repeat return then true until while'.split(' ');
-const NAMES_KNOWN = 'game workspace script require print task Vector3 Color3 Players LocalPlayer Character Humanoid FindFirstChild Touched Connect Position Size Rotation Color Material Transparency CanCollide Destroy Brightness Range Enabled WalkSpeed JumpPower Health TakeDamage Heartbeat RunService'.split(' ');
+const NAMES_KNOWN = 'game workspace script require print task Instance Enum CFrame BrickColor TweenService TweenInfo UserInputService InputBegan InputEnded KeyCode Debris Random Lighting Gravity Equipped Unequipped Activated CastShadow Reflectance CanTouch SetAttribute GetAttribute tick wait Vector3 Color3 Players LocalPlayer Character Humanoid FindFirstChild Touched Connect Position Size Rotation Color Material Transparency CanCollide Destroy Brightness Range Enabled WalkSpeed JumpPower Health TakeDamage Heartbeat RunService'.split(' ');
 function paint() {
   const text = $('source').value + '\n', out = [];
   const find = /(--\[\[[\s\S]*?(?:\]\]|$)|--.*)|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)/g;
@@ -255,10 +257,10 @@ const scrollPaint = () => { $('paint').scrollTop = $('source').scrollTop; $('pai
 $('source').onscroll = scrollPaint;
 // suggestions at the cursor
 const AFTER = {
-  Vector3: 'new zero', Color3: 'new fromRGB', Instance: 'new', UDim2: 'new fromScale fromOffset', task: 'wait spawn delay', math: 'random floor ceil abs sin cos pi max min sqrt clamp', string: 'format sub len upper lower find', table: 'insert remove concat unpack sort find',
-  game: 'GetService Players Workspace ReplicatedStorage RunService', Players: 'LocalPlayer GetPlayers GetPlayerFromCharacter', RunService: 'Heartbeat'
+  Vector3: 'new zero one', CFrame: 'new', BrickColor: 'new Random', TweenInfo: 'new', Random: 'new', Enum: 'KeyCode', Color3: 'new fromRGB', Instance: 'new', UDim2: 'new fromScale fromOffset', task: 'wait spawn delay', math: 'random floor ceil abs sin cos pi max min sqrt clamp', string: 'format sub len upper lower find', table: 'insert remove concat unpack sort find',
+  game: 'GetService Players Workspace ReplicatedStorage RunService TweenService UserInputService Debris', workspace: 'Gravity FindFirstChild WaitForChild GetChildren', Players: 'LocalPlayer GetPlayers GetPlayerFromCharacter', RunService: 'Heartbeat'
 };
-const MEMBERS = 'Name Parent Position Size Rotation Color Material Transparency CanCollide Anchored Touched Connect Destroy Clone FindFirstChild WaitForChild GetChildren Health WalkSpeed JumpPower TakeDamage Character Humanoid LocalPlayer';
+const MEMBERS = 'Name Parent Position Size Rotation Color Material Transparency CanCollide Anchored Touched Connect Destroy Clone FindFirstChild WaitForChild GetChildren Health WalkSpeed JumpPower TakeDamage Character Humanoid LocalPlayer Transparency Reflectance CastShadow CanTouch CFrame BrickColor SetAttribute GetAttribute IsA Equipped Unequipped Activated Lerp Dot Cross Magnitude Unit';
 let choice = 0;
 function hint() {
   const s = $('source'), before = s.value.slice(0, s.selectionStart);

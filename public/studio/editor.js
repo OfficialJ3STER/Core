@@ -6,7 +6,7 @@ const Editor = (() => {
   let guis = [], folders = [], speed = 24, steps = { move: 1, turn: 15 }, snapping = true, globals = [], night = false, picked = null; // picked: a script or the Lighting settings
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
-  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.id = d.id; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
+  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.id = d.id; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; m.userData.canTouch = d.canTouch !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
   function free(m) {
     scene.remove(m);
     m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
@@ -21,10 +21,11 @@ const Editor = (() => {
       ...(u.mat !== 'plastic' && { mat: u.mat }),
       ...(Parts.isLight(u.shape) && { brightness: u.brightness, range: u.range, angle: u.angle }),
       ...(u.id && { id: u.id }), ...(u.in !== 'workspace' && { in: u.in }), ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
+      ...(u.transparency && { transparency: u.transparency }), ...(u.reflectance && { reflectance: u.reflectance }), ...(u.castShadow === false && { castShadow: false }), ...(u.canTouch === false && { canTouch: false }),
       ...(u.scripts.length && { scripts: copy(u.scripts) }) };
   }
   // everything in the project, the way it's saved
-  const serialize = () => [...guis, ...folders.map(f => ({ name: f.name, shape: 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
+  const serialize = () => [...guis, ...folders.map(f => ({ name: f.name, shape: f.tool ? 'tool' : 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
     ...(night ? [{ name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : [])];
   const snapshot = () => JSON.stringify(serialize());
   const scriptCount = () => parts.reduce((n, m) => n + m.userData.scripts.length, globals.length);
@@ -47,7 +48,7 @@ const Editor = (() => {
       if (d.shape === 'lighting') return;
       if (/script$/.test(d.shape)) globals.push({ name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
       else if (GUI_LIST.includes(d.shape)) guis.push({ ...d });
-      else if (d.shape === 'folder') folders.push({ name: d.name, id: d.id, in: d.in || 'workspace' });
+      else if (d.shape === 'folder' || d.shape === 'tool') folders.push({ name: d.name, id: d.id, in: d.in || 'workspace', ...(d.shape === 'tool' && { tool: true }) });
       else make(d);
     });
     show(); drawGui();
@@ -76,12 +77,15 @@ const Editor = (() => {
   // a folder or a part with something inside it, by id
   const holderOf = key => folders.find(x => x.id === key) || (parts.find(m => m.userData.id === key) || {}).userData;
   // which of Workspace, ReplicatedStorage or ServerScriptService something is in, through folders and parts
-  function root(key) { const seen = new Set(); let f; while ((f = holderOf(key)) && !seen.has(key)) { seen.add(key); key = f.in; } return ['replicated', 'server'].includes(key) ? key : 'workspace'; }
-  const show = () => parts.forEach(m => { m.visible = root(m.userData.in) === 'workspace'; });
+  function root(key) { const seen = new Set(); let f; while ((f = holderOf(key)) && !seen.has(key)) { seen.add(key); key = f.in; } return ['replicated', 'server', 'starterpack'].includes(key) ? key : 'workspace'; }
+  // parts of a tool stay visible here so you can build it, though they aren't in the world in game
+  const inTool = key => { const seen = new Set(); let f; while ((f = holderOf(key)) && !seen.has(key)) { if (f.tool) return true; seen.add(key); key = f.in; } return false; };
+  const show = () => parts.forEach(m => { m.visible = root(m.userData.in) === 'workspace' || inTool(m.userData.in); });
   const seen = () => parts.filter(m => m.visible);
   // key: a service, a folder's id, or { part } to put it inside that part
   function move(item, key) {
     const onto = key.part;
+    if (key === 'starterpack' && !(item.folder && item.folder.tool)) return api.onNotice('Only Tools go in StarterPack. Put parts and scripts inside a Tool.');
     if (onto) key = onto.userData.id || 'p' + Math.random().toString(36).slice(2, 10);
     const list = item.part ? (sel.includes(item.part) ? sel : [item.part]) : [];
     // nothing can go inside itself
@@ -110,6 +114,19 @@ const Editor = (() => {
     if (folders.length >= 100) return api.onNotice('A project can hold up to 100 folders.');
     const folder = { name: unique('Folder'), id: 'f' + Math.random().toString(36).slice(2, 10), in: key };
     folders.push(folder); select([]); picked = { folder }; commit();
+  }
+  // a new tool comes with a handle, a blade and a script, ready to change
+  function addTool(into) {
+    if (folders.length >= 100) return api.onNotice('A project can hold up to 100 folders and tools.');
+    if (parts.length + 2 > 1000 || scriptCount() >= 60) return api.onNotice('There is no room for another tool.');
+    const tool = { name: unique('Tool'), id: 'f' + Math.random().toString(36).slice(2, 10), in: into, tool: true };
+    folders.push(tool);
+    const at = ahead(), x = Math.round(at.x), y = Math.round(at.y) + 3, z = Math.round(at.z);
+    const piece = (name, color, dz, size) => make({ name, shape: 'block', color, pos: [x, y, z + dz], size, rot: [0, 0, 0], in: tool.id });
+    const handle = piece('Handle', '#5b3a22', 0, [.5, .5, 1.6]);
+    piece('Blade', '#dfe7ea', 3.3, [.7, .25, 5]);
+    globals.push({ name: unique('ToolScript'), type: 'localscript', in: tool.id, source: 'local tool = script.Parent\n\ntool.Equipped:Connect(function()\n  print("Took out " .. tool.Name)\nend)\n\ntool.Activated:Connect(function()\n  print("Used " .. tool.Name)\nend)\n' });
+    show(); select(handle); commit();
   }
   function relight() { if (sun) sun.dispose(); sun = Light.apply(renderer, scene, night); }
   function build(project) {
@@ -253,6 +270,12 @@ const Editor = (() => {
   }
   function remove() {
     if (picked && picked.gui) { guis.splice(guis.indexOf(picked.gui), 1); picked = null; return commit(); }
+    if (picked && picked.folder && picked.folder.tool) { // a tool goes with everything in it
+      const f = picked.folder;
+      parts.filter(m => m.userData.in === f.id).forEach(m => { parts.splice(parts.indexOf(m), 1); free(m); });
+      globals = globals.filter(g => g.in !== f.id);
+      folders.splice(folders.indexOf(f), 1); picked = null; api.onReload(); return commit();
+    }
     if (picked && picked.folder) { // what was inside moves up a level
       const f = picked.folder;
       [...folders, ...globals].forEach(x => { if (x.in === f.id) x.in = f.in; });
@@ -299,6 +322,11 @@ const Editor = (() => {
       if ((key === 'collide' || key === 'anchored') && !Parts.isLight(m.userData.shape)) m.userData[key] = !!value;
       const limits = { brightness: [0, 10], range: [1, 120], angle: [10, 160] }[key];
       if (limits) m.userData[key] = Math.max(limits[0], Math.min(limits[1], value));
+      if (!Parts.isLight(m.userData.shape)) {
+        if (key === 'canTouch') m.userData.canTouch = !!value;
+        if (key === 'castShadow') { m.userData.castShadow = !!value; Parts.finish(m); }
+        if (key === 'transparency' || key === 'reflectance') { m.userData[key] = Math.max(0, Math.min(1, value)); Parts.setMaterial(m, m.userData.mat); Parts.retile(m); }
+      }
       Parts.glow(m);
     });
     if (sel.length) { commit(); attach(); }
@@ -404,10 +432,12 @@ const Editor = (() => {
   const GUI_LIST = ['frame', 'textlabel', 'textbutton'];
   const SHAPE_LIST = ['terrain', 'block', 'ball', 'cylinder', 'wedge', 'spawn', 'pointlight', 'spotlight'];
   const SCRIPT_LIST = ['script', 'localscript', 'modulescript'];
-  const ALL = ['folder', ...SHAPE_LIST, ...SCRIPT_LIST];
+  const ALL = ['folder', 'tool', ...SHAPE_LIST, ...SCRIPT_LIST];
+  const TOOL_LIST = ['block', 'ball', 'cylinder', 'wedge', 'pointlight', 'localscript', 'script'];
   function insert(type, into) {
     if (GUI_LIST.includes(type)) addGui(type);
     else if (type === 'folder') addFolder(into);
+    else if (type === 'tool') addTool(into);
     else if (SCRIPT_LIST.includes(type)) addScript(type, into);
     else if (type === 'spawn' && root(into) !== 'workspace') add(type);
     else add(type, into);
@@ -418,7 +448,7 @@ const Editor = (() => {
     const script = (owner, x, depth) => row(x.name, x.type, depth, { drag: { script: x, owner }, selected: !!picked && picked.script === x, pick: () => pickScript(owner, x), toggle: () => pickScript(owner, x), open: () => api.onOpen(x) });
     const inside = (key, depth) => {
       folders.filter(f => f.in === key).forEach(f => {
-        row(f.name, 'folder', depth, { id: f.id, drag: { folder: f }, drop: f.id, selected: !!picked && picked.folder === f, pick: () => { select([]); picked = { folder: f }; api.onChange(); }, add: ALL, insert: type => insert(type, f.id) });
+        row(f.name, f.tool ? 'tool' : 'folder', depth, { id: f.id, drag: { folder: f }, drop: f.id, selected: !!picked && picked.folder === f, pick: () => { select([]); picked = { folder: f }; api.onChange(); }, add: f.tool ? TOOL_LIST : ALL, insert: type => insert(type, f.id) });
         inside(f.id, depth + 1);
       });
       parts.filter(m => m.userData.in === key).forEach(m => {
@@ -436,9 +466,11 @@ const Editor = (() => {
     row('StarterGui', 'root', 0, { add: [...GUI_LIST, 'localscript'], insert: type => insert(type, 'startergui') });
     guis.forEach(g => row(g.name, g.shape, 1, { selected: !!picked && picked.gui === g, pick: () => { select([]); picked = { gui: g }; drawGui(); api.onChange(); } }));
     globals.filter(g => g.in === 'startergui').forEach(g => script(null, g, 1));
+    row('StarterPack', 'root', 0, { drop: 'starterpack', add: ['tool'], insert: type => insert(type, 'starterpack') });
+    inside('starterpack', 1);
     return rows;
   }
-  const PLACES = { startergui: 'StarterGui', workspace: 'Workspace', server: 'ServerScriptService', replicated: 'ReplicatedStorage' };
+  const PLACES = { startergui: 'StarterGui', workspace: 'Workspace', server: 'ServerScriptService', replicated: 'ReplicatedStorage', starterpack: 'StarterPack' };
   function current() {
     if (picked && picked.gui) return { ...picked.gui, kind: 'gui' };
     if (picked && picked.folder) return { kind: 'folder', name: picked.folder.name };
@@ -448,7 +480,7 @@ const Editor = (() => {
       const all = sel.map(m => ({ ...data(m), mat: m.userData.mat }));
       return { kind: 'many', count: sel.length, color: all[0].color, mat: all[0].mat, lights: all.every(d => Parts.isLight(d.shape)), brightness: all[0].brightness, range: all[0].range };
     }
-    return the() && { kind: 'part', collide: sel[0].userData.collide, anchored: sel[0].userData.anchored, ...data(sel[0]), mat: sel[0].userData.mat };
+    return the() && { kind: 'part', collide: sel[0].userData.collide, anchored: sel[0].userData.anchored, canTouch: sel[0].userData.canTouch, castShadow: sel[0].userData.castShadow !== false, transparency: sel[0].userData.transparency || 0, reflectance: sel[0].userData.reflectance || 0, ...data(sel[0]), mat: sel[0].userData.mat, castShadow: sel[0].userData.castShadow !== false, canTouch: sel[0].userData.canTouch };
   }
   // Toolbox: what's selected, as a list that can be uploaded
   function capture() {

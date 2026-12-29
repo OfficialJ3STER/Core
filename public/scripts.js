@@ -15,6 +15,7 @@ local vm = {__metatable = 'locked'}
 local function v3(x, y, z) return setmetatable({X = x or 0, Y = y or 0, Z = z or 0}, vm) end
 Vector3.new = v3
 Vector3.zero = v3(0, 0, 0)
+Vector3.one = v3(1, 1, 1)
 vm.__add = function(a, b) return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end
 vm.__sub = function(a, b) return v3(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end
 vm.__unm = function(a) return v3(-a.X, -a.Y, -a.Z) end
@@ -23,6 +24,9 @@ vm.__div = function(a, b) if type(b) == 'number' then return v3(a.X / b, a.Y / b
 vm.__eq = function(a, b) return a.X == b.X and a.Y == b.Y and a.Z == b.Z end
 vm.__tostring = function(a) return fmt('%g, %g, %g', a.X, a.Y, a.Z) end
 vm.__index = function(a, k)
+  if k == 'Lerp' then return function(s, b, t) return v3(s.X + (b.X - s.X) * t, s.Y + (b.Y - s.Y) * t, s.Z + (b.Z - s.Z) * t) end end
+  if k == 'Dot' then return function(s, b) return s.X * b.X + s.Y * b.Y + s.Z * b.Z end end
+  if k == 'Cross' then return function(s, b) return v3(s.Y * b.Z - s.Z * b.Y, s.Z * b.X - s.X * b.Z, s.X * b.Y - s.Y * b.X) end end
   if k == 'Magnitude' then return math.sqrt(a.X * a.X + a.Y * a.Y + a.Z * a.Z) end
   if k == 'Unit' then local m = math.sqrt(a.X * a.X + a.Y * a.Y + a.Z * a.Z) if m == 0 then return v3() end return a / m end
 end
@@ -31,6 +35,30 @@ local Color3 = {}
 local cm = {__metatable = 'locked'}
 function Color3.new(r, g, b) return setmetatable({R = r or 0, G = g or 0, B = b or 0}, cm) end
 function Color3.fromRGB(r, g, b) return Color3.new((r or 0) / 255, (g or 0) / 255, (b or 0) / 255) end
+cm.__index = function(_, k)
+  if k == 'Lerp' then return function(a, b, t) return Color3.new(a.R + (b.R - a.R) * t, a.G + (b.G - a.G) * t, a.B + (b.B - a.B) * t) end end
+end
+
+local BRICKS = {['Bright red'] = {196, 40, 28}, ['Bright blue'] = {13, 105, 172}, ['Bright yellow'] = {245, 205, 48}, ['Bright green'] = {75, 151, 75},
+  ['Bright orange'] = {218, 133, 65}, ['Bright violet'] = {107, 50, 124}, ['Hot pink'] = {255, 0, 191}, ['White'] = {242, 243, 243}, ['Black'] = {27, 42, 53}, ['Medium stone grey'] = {163, 162, 165}}
+local function brick(name)
+  local c = BRICKS[name] or BRICKS['Medium stone grey']
+  return {Name = BRICKS[name] and name or 'Medium stone grey', Color = Color3.fromRGB(c[1], c[2], c[3])}
+end
+local BrickColor = {new = brick, Random = function()
+  local names = {}
+  for n in pairs(BRICKS) do names[#names + 1] = n end
+  table.sort(names)
+  return brick(names[math.random(#names)])
+end}
+local CFrame = {new = function(x, y, z) if type(x) == 'table' then return {Position = x} end return {Position = v3(x, y, z)} end}
+local Random = {new = function() return {
+  NextInteger = function(_, a, b) return math.random(a, b) end,
+  NextNumber = function(_, a, b) a, b = a or 0, b or 1 return a + math.random() * (b - a) end} end}
+local Enum = {KeyCode = setmetatable({}, {__index = function(_, k) return k end}),
+  UserInputType = setmetatable({}, {__index = function(_, k) return k end}),
+  Material = setmetatable({}, {__index = function(_, k) return string.lower(k) == 'smoothplastic' and 'smooth' or string.lower(k) end}),
+  EasingStyle = setmetatable({}, {__index = function(_, k) return k end}), EasingDirection = setmetatable({}, {__index = function(_, k) return k end})}
 
 local sleeping, clock = {}, 0
 local function step(co, ...)
@@ -64,10 +92,12 @@ local workspace, storage
 
 local function find(list, name) for _, o in ipairs(list) do if o.Name == name then return o end end end
 
-local function folder(name, list, extra)
+local function folder(name, list, extra, props)
   local f = {}
   return setmetatable(f, {__metatable = 'locked', __tostring = function() return name end,
+    __newindex = function(t, k, v) if props and props[k] then hset(0, k, v) else rawset(t, k, v) end end,
     __index = function(_, k)
+      if props and props[k] then return (hget(0, k)) end
       if k == 'Name' then return name end
       if k == 'FindFirstChild' or k == 'WaitForChild' then return function(_, n) return find(list(), n) end end
       if k == 'GetChildren' then return function() return {table.unpack(list())} end end
@@ -87,8 +117,10 @@ local function part(id, name)
   last = math.max(last, id)
   local touched, fire = signal()
   local p, children = {}, {}
-  local gone = false
+  local gone, attributes = false, {}
   local methods = {
+    SetAttribute = function(_, n, v) attributes[n] = v end,
+    GetAttribute = function(_, n) return attributes[n] end,
     Destroy = function() gone = true hset(id, 'Destroy') for i, o in ipairs(order) do if o == p then table.remove(order, i) break end end byName[name] = nil end,
     FindFirstChild = function(_, n) return find(children, n) end,
     WaitForChild = function(_, n) return find(children, n) end,
@@ -105,6 +137,9 @@ local function part(id, name)
       if methods[k] then return methods[k] end
       if k == 'Position' or k == 'Size' or k == 'Rotation' then return v3(hget(id, k)) end
       if k == 'Color' then return Color3.new(hget(id, k)) end
+      if k == 'CFrame' then return CFrame.new(v3(hget(id, 'Position'))) end
+      if k == 'BrickColor' then return {Color = Color3.new(hget(id, 'Color'))} end
+      if k == 'CastShadow' or k == 'Reflectance' or k == 'CanTouch' then return (hget(id, k)) end
       if k == 'Transparency' or k == 'CanCollide' or k == 'Material' or k == 'Brightness' or k == 'Range' or k == 'Enabled' then return (hget(id, k)) end
       if k == 'Anchored' then return (hget(id, k)) end
       local child = find(children, k)
@@ -114,6 +149,9 @@ local function part(id, name)
     __newindex = function(_, k, v)
       if k == 'Position' or k == 'Size' or k == 'Rotation' then hset(id, k, v.X, v.Y, v.Z)
       elseif k == 'Color' then hset(id, k, v.R, v.G, v.B)
+      elseif k == 'BrickColor' then local c = v.Color hset(id, 'Color', c.R, c.G, c.B)
+      elseif k == 'CFrame' then hset(id, 'Position', v.Position.X, v.Position.Y, v.Position.Z)
+      elseif k == 'CastShadow' or k == 'Reflectance' or k == 'CanTouch' then hset(id, k, v)
       elseif k == 'Transparency' or k == 'CanCollide' or k == 'Material' or k == 'Anchored' or k == 'Brightness' or k == 'Range' or k == 'Enabled' then hset(id, k, v)
       elseif k == 'Name' then byName[name] = nil name = tostring(v) byName[name] = p
       elseif k == 'Parent' then if v == nil then methods.Destroy() end
@@ -205,7 +243,7 @@ workspace = folder('Workspace', function()
   local all = {table.unpack(order)}
   for _, m in ipairs(loose) do all[#all + 1] = m end
   return all
-end)
+end, nil, {Gravity = true})
 storage = folder('ReplicatedStorage', function() return loose end)
 
 -- the player
@@ -234,7 +272,51 @@ local players = folder('Players', function() return {localPlayer} end, {PlayerAd
 
 local heartbeat, beat = signal()
 local run = {Heartbeat = heartbeat, RenderStepped = heartbeat}
-local services = {Workspace = workspace, Players = players, ReplicatedStorage = storage, ServerScriptService = storage, RunService = run}
+local began, fireBegan = signal()
+local ended, fireEnded = signal()
+local input = {InputBegan = began, InputEnded = ended}
+function __key(code, down) (down and fireBegan or fireEnded)({KeyCode = code, UserInputType = code == 'MouseButton1' and code or 'Keyboard'}, false) end
+
+local TweenInfo = {new = function(t) return {Time = t or 1} end}
+local tweens = {Create = function(_, object, info, goals)
+  local done, finish = signal()
+  local link
+  local tween = {Completed = done}
+  function tween:Cancel() if link then link:Disconnect() link = nil end end
+  function tween:Play()
+    self:Cancel()
+    local from, t = {}, 0
+    for k in pairs(goals) do from[k] = object[k] end
+    link = heartbeat:Connect(function(dt)
+      t = math.min(1, t + dt / math.max(info.Time, 0.01))
+      for k, to in pairs(goals) do
+        local a = from[k]
+        if type(to) == 'number' then object[k] = a + (to - a) * t
+        elseif to.Position then object[k] = CFrame.new(a.Position:Lerp(to.Position, t))
+        else object[k] = a:Lerp(to, t) end
+      end
+      if t >= 1 then self:Cancel() finish() end
+    end)
+  end
+  return tween
+end}
+local debris = {AddItem = function(_, thing, life) task.delay(life or 10, function() thing:Destroy() end) end}
+
+local tools = {}
+function __tool(i, name)
+  local equipped, equip = signal()
+  local unequipped, unequip = signal()
+  local activated, activate = signal()
+  local attributes = {}
+  local t = {Name = name, ClassName = 'Tool', Equipped = equipped, Unequipped = unequipped, Activated = activated, Enabled = true,
+    IsA = function(_, c) return c == 'Tool' end,
+    SetAttribute = function(_, n, v) attributes[n] = v end, GetAttribute = function(_, n) return attributes[n] end}
+  tools[i] = {Equipped = equip, Unequipped = unequip, Activated = activate, object = t}
+  __holder(-100 - i, t)
+end
+function __toolEvent(i, event) local t = tools[i] if t and (event ~= 'Activated' or t.object.Enabled) then t[event]() end end
+
+local services = {TweenService = tweens, UserInputService = input, Debris = debris, Workspace = workspace, Players = players, ReplicatedStorage = storage, ServerScriptService = storage, RunService = run}
 local game = {GetService = function(_, n) return services[n] or error(tostring(n) .. ' is not a service CoreX has yet', 2) end}
 for k, v in pairs(services) do game[k] = v end
 
@@ -247,7 +329,7 @@ local shared, loaded = {}, {}
 local safe = {assert = assert, error = error, ipairs = ipairs, next = next, pairs = pairs, pcall = pcall, select = select,
   tonumber = tonumber, tostring = tostring, type = type, unpack = table.unpack, rawget = rawget, rawset = rawset, rawequal = rawequal,
   setmetatable = setmetatable, getmetatable = getmetatable, math = math, string = string, table = table, coroutine = coroutine,
-  Instance = Instance, UDim2 = UDim2, Vector3 = Vector3, Color3 = Color3, workspace = workspace, game = game, task = task, wait = task.wait,
+  Instance = Instance, UDim2 = UDim2, Vector3 = Vector3, CFrame = CFrame, BrickColor = BrickColor, Enum = Enum, Random = Random, TweenInfo = TweenInfo, tick = function() return clock end, os = {clock = function() return clock end, time = function() return math.floor(clock) end}, Color3 = Color3, workspace = workspace, game = game, task = task, wait = task.wait,
   spawn = task.spawn, delay = task.delay, time = function() return clock end, typeof = type, _G = shared}
 local function say(kind)
   return function(...)
@@ -278,6 +360,7 @@ local guiList = {}
 __guiClick = function(i) if guiList[i] then rawget(guiList[i], 'fire')() end end
 local playerGui = folder('PlayerGui', function() return guiList end)
 local scripts, holders = {}, {}
+function __holder(id, object) holders[id] = {object, {}} end
 function __part(id, name) local p, children = part(id, name) holders[id] = {p, children} end
 function __script(kind, name, source, id)
   local holder = holders[id]
@@ -345,7 +428,7 @@ function __died() fireDied() end
   // Luau's `hi {name}` strings
   const interpolate = source => source.replace(/`((?:\\.|[^`\\\n])*)`/g, (all, body) =>
     '(' + body.split(/\{([^{}]*)\}/).map((bit, i) => i % 2 ? `tostring(${bit})` : '"' + bit.replace(/(?<!\\)"/g, '\\"') + '"').join(' .. ') + ')');
-  function start(host, parts, loose, ui = []) {
+  function start(host, parts, loose, ui = [], tools = []) {
     const { lua, lauxlib, lualib, to_luastring, to_jsstring } = fengari;
     const L = lauxlib.luaL_newstate();
     for (const [name, open] of [['_G', lualib.luaopen_base], ['table', lualib.luaopen_table], ['string', lualib.luaopen_string],
@@ -402,13 +485,16 @@ function __died() fireDied() end
     const add = (s, id) => call('__script', s.type, s.name, expand(interpolate(s.source)), id);
     for (const p of parts) { call('__part', p.id, p.name); p.scripts.forEach(s => add(s, p.id)); }
     ui.forEach((g, i) => call('__gui', i + 1, g.name, g.shape));
-    loose.forEach(s => add(s, s.in === 'startergui' ? -2 : -1));
+    tools.forEach((tool, i) => call('__tool', i + 1, tool.name));
+    loose.forEach(s => { const i = tools.findIndex(tool => tool.id === s.in); add(s, i >= 0 ? -101 - i : s.in === 'startergui' ? -2 : -1); });
     call('__boot');
     call('__joined');
     return {
       frame: dt => call('__frame', dt),
       touch: id => call('__touch', id),
       died: () => call('__died'),
+      key: (code, down) => call('__key', code, down),
+      tool: (i, event) => call('__toolEvent', i, event),
       click: id => call('__click', id),
       stop() { dead = true; }
     };

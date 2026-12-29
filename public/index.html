@@ -247,13 +247,17 @@ main{padding-bottom:76px}main.bleed{padding:0 0 60px}
 }
 /* home: greeting and friends on top, then the trending game */
 #homeFriends{background:#232527;color:#e9eaea;padding:18px clamp(14px,4vw,48px) 14px;--panel:#2c2e31;--fg:#e9eaea;--muted:#9aa0a4;--link:#4fd1c5}
-.hello img{width:84px;height:84px;border-radius:50%;background:#3a3d42;flex:none}
+.hello>img{width:84px;height:84px;border-radius:50%;background:#3a3d42;flex:none}
+.hello strong img.check,.hello strong img.badge{width:24px;height:24px;vertical-align:-3px}
 .hello strong{font-size:clamp(20px,3vw,30px);min-width:0;overflow-wrap:anywhere}
 #featured{min-height:min(58vh,520px);margin:0 clamp(10px,3vw,36px);border-radius:18px;overflow:hidden;padding-bottom:30px}
 #featured+.sheet{margin-top:16px;border:0;border-radius:0;padding-top:6px}
 .more svg{display:block;width:30px;height:15px;margin:0 auto 3px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .friend{display:flex;flex-direction:column;align-items:center;gap:4px}.friend>button{width:100%;text-align:center}
-.friend>button span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.friend>button>span{display:flex;justify-content:center;align-items:center;gap:4px;white-space:nowrap}
+.friend>button>span .dot,.friend>button>span img.check{flex:none;margin:0}
+.friend>button>span b{font-weight:400;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.shelf.friends .friend{width:86px}
 .friend .join{width:auto;background:#2e9e45;color:#fff;font-weight:700;border-radius:5px;padding:2px 14px}
 button.pill:hover{border-color:var(--link);color:var(--link)}
 #peek h2{padding:14px 16px 0}#peek .list{max-height:60vh;overflow:auto;padding:8px 16px}#peek .btn{margin:0 16px 14px}
@@ -291,6 +295,9 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 #obbyBoard{background:#1b2130b8;border-radius:10px}
 #obbyHotbar button{border-radius:10px;background:#111216d9}
 #obbyMenu>div{background:#1b2130f0}
+#obbySettings .vol{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px}
+#obbySettings .vol input{flex:1;max-width:260px}
+#obbyHotbar button span.word{display:block;font:700 11px sans-serif;color:#fff;max-width:52px;overflow:hidden;text-overflow:ellipsis;margin:0 auto}
 </style>
 </head>
 <body>
@@ -439,7 +446,8 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div>
 <div class="tabs"><button data-tab="people" aria-pressed="true">People</button><button data-tab="settings" aria-pressed="false">Settings</button><button data-tab="report" aria-pressed="false">Report</button><button data-tab="help" aria-pressed="false">Help</button></div>
 <ul id="obbyPlayers" class="page"></ul>
-<div id="obbySettings" class="page" hidden><button id="obbyShiftSetting"></button> <button id="voiceLeave" hidden>Leave voice chat</button></div>
+<div id="obbySettings" class="page" hidden><button id="obbyShiftSetting"></button> <button id="voiceLeave" hidden>Leave voice chat</button>
+<label class="vol">Game sounds<input type="range" id="volGame" min="0" max="100"></label><label class="vol">Voice chat<input type="range" id="volVoice" min="0" max="100"></label></div>
 <div id="obbyReport" class="page" hidden><label for="repWho">Who?</label><select id="repWho"></select><label for="repWhy">Why?</label><select id="repWhy"><option>Bullying or harassment</option><option>Cheating</option><option>Inappropriate name or avatar</option><option>Inappropriate game content</option><option>Scam</option><option>Other</option></select><textarea id="repNote" maxlength="300" rows="3" placeholder="What happened?" aria-label="What happened?"></textarea><button id="repSend">Send report</button><p id="repStatus" role="status"></p></div>
 <div id="obbyHelp" class="page" hidden><p>Move: WASD or arrow keys</p><p>Jump: Space</p><p>Shift lock: Shift</p><p>Sword: 1 to take it out, click to swing</p><p>Chat: / then Enter</p><p>Voice: the mic button at the top</p><p>Menu: Esc</p></div>
 <div class="keys"><button id="obbyLeave">Leave (L)</button><button id="obbyReset">Reset (R)</button><button id="obbyResume">Resume (Esc)</button></div></div></div>
@@ -451,6 +459,7 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 <script src="light.js"></script>
 <script src="vendor/fengari.js"></script>
 <script src="scripts.js"></script>
+<script src="sound.js"></script>
 <script src="social.js"></script>
 <script src="obby.js"></script>
 <script>
@@ -490,6 +499,11 @@ function list(title,names,buttons,empty){
   }
   return s;
 }
+// in a game first, then online, then offline; each group by name
+function onlineFirst(names){
+  const rank=n=>({game:0,online:1}[(data.status||{})[n]]??2);
+  return [...names].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b,undefined,{sensitivity:'base'}));
+}
 function render(){
   $('homeView').hidden=view!=="home";$('friendsView').hidden=view!=="friends";$('settingsView').hidden=view!=="settings";$('avatarView').hidden=view!=="avatar";$('profileView').hidden=view!=="profile";$('adminView').hidden=view!=="admin";$('shopView').hidden=view!=="shop";$('gameView').hidden=view!=="game";
   const home=view==="home"||view==="discover",found=view==="discover";
@@ -501,11 +515,11 @@ function render(){
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;$('otherBtn').classList.toggle('alert',!!data.incoming.length);
-  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('div','friend'),b=el('button');b.onclick=()=>openProfile(n);const name=el('span','',n);name.prepend(dot((data.status||{})[n]||'offline'));if(isVerified(n))name.append(check());b.append(avatar(n),name);d.append(b);
+  $('friendRow').replaceChildren(...(data.friends.length?onlineFirst(data.friends).map(n=>{const d=el('div','friend'),b=el('button');b.onclick=()=>openProfile(n);const name=el('span');name.append(dot((data.status||{})[n]||'offline'),el('b','',n));if(isVerified(n))name.append(check());b.append(avatar(n),name);d.append(b);
     const game=(data.playing||{})[n];if(game){const j=el('button','join','Join');j.onclick=()=>joinGame(game);d.append(j)}return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
   $('lists').replaceChildren(
     list("Friend requests",data.incoming,[["Accept","POST",""],["Decline","DELETE","alt"]],"No new requests."),
-    list("My friends",data.friends,[["Remove","DELETE","alt"]],"You have no friends yet."),
+    list("My friends",onlineFirst(data.friends),[["Remove","DELETE","alt"]],"You have no friends yet."),
     list("Sent requests",data.outgoing,[["Cancel","DELETE","alt"]],"No requests waiting."));
 }
 let last="";

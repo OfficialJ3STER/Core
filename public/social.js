@@ -161,7 +161,7 @@ const Social = (() => {
     for (const [id, peer] of peers) {
       const o = others.get(id);
       const d = o ? o.m.position.distanceTo(self.position) : far;
-      peer.audio.volume = !o || blocked.has(id) ? 0 : Math.max(0, Math.min(1, (far - d) / (far - near))) ** 2;
+      peer.audio.volume = !o || blocked.has(id) ? 0 : Math.max(0, Math.min(1, (far - d) / (far - near))) ** 2 * Sound.voiceVolume();
     }
     for (const id of [myId, ...others.keys()]) {
       const mine = id === myId, m = mine ? self : others.get(id).m;

@@ -117,9 +117,21 @@ const Parts = (() => {
     m.userData.mat = mat;
     m.material = surface(m.userData.shape, color, mat, m.userData.grid);
     old.dispose();
-    m.userData.noShadow = isLight(m.userData.shape) || mat === 'neon' || mat === 'glass';
-    m.castShadow = !m.userData.noShadow;
-    m.receiveShadow = !m.material.transparent;
+    finish(m);
+  }
+
+  // Transparency, Reflectance and CastShadow
+  function finish(m) {
+    const u = m.userData, s = m.material;
+    if (isLight(u.shape)) return;
+    const see = u.transparency || 0, shine = u.reflectance || 0;
+    s.opacity = (u.mat === 'glass' ? .38 : 1) * (1 - see);
+    s.transparent = s.opacity < 1; s.depthWrite = !s.transparent; s.visible = see < 1;
+    if (shine && s.isMeshStandardMaterial) { s.metalness = Math.max(s.metalness, shine * .5); s.roughness *= 1 - shine * .85; }
+    s.needsUpdate = true;
+    u.noShadow = u.mat === 'neon' || u.mat === 'glass' || u.castShadow === false || see >= .5;
+    m.castShadow = !u.noShadow;
+    m.receiveShadow = !s.transparent;
   }
 
   // Applies a light part's color, brightness, range and cone angle
@@ -156,8 +168,10 @@ const Parts = (() => {
       const mark = new THREE.Mesh(new THREE.CircleGeometry(.32, 6), new THREE.MeshBasicMaterial({ color: '#ff8a3d' }));
       mark.rotation.x = -Math.PI / 2; mark.position.y = .51; m.add(mark);
     }
+    Object.assign(m.userData, { transparency: d.transparency || 0, reflectance: d.reflectance || 0, castShadow: d.castShadow !== false });
+    if (d.transparency || d.reflectance || d.castShadow === false) finish(m);
     retile(m);
     return m;
   }
-  return { gui, make, retile, setMaterial, glow, isLight, MATERIALS };
+  return { gui, make, retile, setMaterial, finish, glow, isLight, MATERIALS };
 })();

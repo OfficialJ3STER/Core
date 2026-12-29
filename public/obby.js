@@ -33,7 +33,7 @@ const Obby = (() => {
       if (!d.size || d.shape === 'lighting' || /script$/.test(d.shape)) continue;
       const m = Parts.make(d); scene.add(m); m.updateMatrixWorld(true);
       const light = Parts.isLight(d.shape);
-      const part = { m, id: built.length + 1, scripts: d.scripts || [], collide: !light && d.collide !== false, solid: !light, falls: !light && d.anchored === false, vy: 0 };
+      const part = { m, id: built.length + 1, scripts: d.scripts || [], collide: !light && d.collide !== false, solid: !light, falls: !light && d.anchored === false, vy: 0, canTouch: d.canTouch !== false };
       built.push(part);
       if (light) continue; // you can walk through lights
       shape(part); solids.push(part);
@@ -68,6 +68,7 @@ const Obby = (() => {
       if (id === 0) {
         if (key === 'Name') return [me];
         if (key === 'Position') return [p.x * unit, (p.y + TALL / 2) * unit, p.z * unit];
+        if (key === 'Gravity') return [GRAVITY * unit];
         return [key === 'Health' ? (dead ? 0 : health) : (key === 'WalkSpeed' ? SPEED : JUMP) * unit];
       }
       const part = built[id - 1], m = part && part.m;
@@ -76,7 +77,10 @@ const Obby = (() => {
       if (key === 'Size') return m.scale.toArray().map(n => n * unit);
       if (key === 'Rotation') return [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg);
       if (key === 'Color') return [m.material.color.r, m.material.color.g, m.material.color.b];
-      if (key === 'Transparency') return [1 - (m.material.transparent ? m.material.opacity : 1)];
+      if (key === 'Transparency') return [m.userData.transparency || 0];
+      if (key === 'Reflectance') return [m.userData.reflectance || 0];
+      if (key === 'CastShadow') return [m.userData.castShadow !== false];
+      if (key === 'CanTouch') return [part.canTouch !== false];
       if (key === 'CanCollide') return [part.collide];
       if (key === 'Anchored') return [!part.falls];
       if (key === 'Material') return [m.userData.mat];
@@ -102,6 +106,7 @@ const Obby = (() => {
         if (key === 'Health') { health = num(v0, 0, 100); if (health <= 0) die(); }
         else if (key === 'WalkSpeed') SPEED = num(v0, 0, 100) / unit;
         else if (key === 'JumpPower') JUMP = num(v0, 0, 150) / unit;
+        else if (key === 'Gravity') GRAVITY = num(v0, 0, 500) / unit;
         else if (key === 'Position' && !dead) { p.fromArray(three(-4000, 4000)).divideScalar(unit); p.y -= TALL / 2; v.set(0, 0, 0); ground = null; focus = null; }
         return;
       }
@@ -128,7 +133,10 @@ const Obby = (() => {
       else if (key === 'Size') { m.scale.fromArray(three(.1, 1024)).divideScalar(unit); Parts.retile(m); moved = true; }
       else if (key === 'Rotation') { m.rotation.set(...three(-36000, 36000).map(THREE.MathUtils.degToRad)); moved = true; }
       else if (key === 'Color') { m.material.color.setRGB(...three(0, 1)); Parts.glow(m); }
-      else if (key === 'Transparency') { const t = num(v0, 0, 1); m.material.transparent = t > 0; m.material.opacity = 1 - t; m.material.depthWrite = t === 0; m.material.visible = t < 1; m.material.needsUpdate = true; m.castShadow = t < .5 && !m.userData.noShadow; }
+      else if (key === 'Transparency') { m.userData.transparency = num(v0, 0, 1); Parts.finish(m); }
+      else if (key === 'Reflectance') { m.userData.reflectance = num(v0, 0, 1); Parts.setMaterial(m, m.userData.mat); Parts.retile(m); }
+      else if (key === 'CastShadow') { m.userData.castShadow = !!v0; Parts.finish(m); }
+      else if (key === 'CanTouch') part.canTouch = !!v0;
       else if (key === 'CanCollide') part.collide = !!v0;
       else if (key === 'Material' && Parts.MATERIALS.includes(v0)) Parts.setMaterial(m, v0);
       else if (key === 'Brightness') { m.userData.brightness = num(v0, 0, 10); Parts.glow(m); }
@@ -176,7 +184,7 @@ const Obby = (() => {
     const loose = source.filter(d => /script$/.test(d.shape)).map(d => ({ type: d.shape, name: d.name, source: d.source, in: d.in }));
     if (!loose.length && !built.some(b => b.scripts.length)) return;
     const list = built.map(b => ({ id: b.id, name: b.m.name, scripts: b.scripts }));
-    try { scripts = Scripts.start(scriptHost, list, loose, ui); } catch (e) { scriptHost.log('error', 'Scripts could not start.'); }
+    try { scripts = Scripts.start(scriptHost, list, loose, ui, made); } catch (e) { scriptHost.log('error', 'Scripts could not start.'); }
   }
 
   // Unanchored parts drop until they land on a part that can be collided with
@@ -208,7 +216,7 @@ const Obby = (() => {
           t.closestPointToPoint(ball, near);
           push.subVectors(ball, near);
           const far = push.length();
-          if (far < HALF + .1 * BIG) now_.add(s);
+          if (far < HALF + .1 * BIG && s.canTouch !== false) now_.add(s);
           if (!s.collide) continue;
           // a touch below the feet still counts as standing
           if (offset === HALF && s.collide && far < HALF + .05 * BIG && push.y > far * .65 && v.y <= 0) ground = s;
@@ -241,7 +249,31 @@ const Obby = (() => {
     }
   };
   const LOADOUTS = { 'sword-arena': ['sword'] };
-  const loadout = () => LOADOUTS[game] || [];
+  // a game made in CoreX gives you the Tools in its StarterPack
+  let made = [];
+  function starterPack() {
+    const list = custom() ? level3.parts : [];
+    made = list.filter(d => d.shape === 'tool' && d.in === 'starterpack').slice(0, 9);
+    made.forEach(tool => {
+      TOOLS[tool.id] = {
+        name: tool.name, word: true, cooldown: .25,
+        build() {
+          const mine = list.filter(d => d.in === tool.id && d.size && !Parts.isLight(d.shape));
+          const g = new THREE.Group(), handle = mine.find(d => d.name === 'Handle') || mine[0];
+          for (const d of mine) {
+            const m = Parts.make(d);
+            m.position.fromArray(d.pos.map((n, i) => (n - handle.pos[i]) / SCALE)); m.scale.fromArray(d.size.map(n => n / SCALE));
+            g.add(m);
+          }
+          g.position.set(0, -.65, .15);
+          return g;
+        },
+        pose(t) { return t >= 0 && t < .25 ? -2.3 + .85 * (t / .25) : -1.45; }
+      };
+    });
+  }
+  const loadout = () => custom() ? made.map(t => t.id) : LOADOUTS[game] || [];
+  const toolEvent = (slot, event) => { if (scripts && custom() && slot) scripts.tool(slot, event); };
   let held = 0; // 0 is empty hands, 1 is the first hotbar slot
 
   // every character gets the game's tools in its hand, hidden until held
@@ -255,13 +287,15 @@ const Obby = (() => {
   }
   function equip(slot) {
     if (!running || dead || menu || !loadout()[slot - 1]) return;
+    toolEvent(held, 'Unequipped');
     held = held === slot ? 0 : slot;
+    toolEvent(held, 'Equipped');
     hotbar();
   }
   function hotbar() {
     $('obbyHotbar').replaceChildren(...loadout().map((id, i) => {
       const b = document.createElement('button'), n = document.createElement('small'), label = document.createElement('span');
-      n.textContent = i + 1; label.textContent = TOOLS[id].icon;
+      n.textContent = i + 1; label.textContent = TOOLS[id].word ? TOOLS[id].name : TOOLS[id].icon; if (TOOLS[id].word) label.className = 'word';
       b.title = TOOLS[id].name; b.setAttribute('aria-label', TOOLS[id].name); b.setAttribute('aria-pressed', held === i + 1);
       b.append(n, label); b.onclick = () => { b.blur(); equip(i + 1); };
       return b;
@@ -272,7 +306,9 @@ const Obby = (() => {
     const tool = TOOLS[loadout()[held - 1]];
     if (!running || !tool || dead || menu || now() - swungAt < tool.cooldown) return;
     swungAt = now();
-    if (socket && socket.readyState === 1) socket.send(JSON.stringify(tool.message));
+    Sound.play('swing');
+    toolEvent(held, 'Activated');
+    if (tool.message && socket && socket.readyState === 1) socket.send(JSON.stringify(tool.message));
   }
   function healthBar(o) {
     const c = o.bar.material.map.image, x = c.getContext('2d');
@@ -324,7 +360,7 @@ const Obby = (() => {
       const b = { m, w: small.size[0] / 2, h: small.size[1] / 2, d: small.size[2] / 2 };
       const kind = d.name.toLowerCase().replace(/[\s\d]+$/, '');
       const scripted = !!(d.scripts && d.scripts.length);
-      const part = b.part = { m, b, kind, id: built.length + 1, scripts: d.scripts || [], collide: d.collide !== false, solid: true, falls: false, vy: 0 };
+      const part = b.part = { m, b, kind, id: built.length + 1, scripts: d.scripts || [], collide: d.collide !== false, solid: true, falls: false, vy: 0, canTouch: d.canTouch !== false };
       built.push(part); shape(part);
       // a part without a script does what its name says
       if (kind === 'lava') { if (!scripted) hazards.push(b); }
@@ -342,7 +378,7 @@ const Obby = (() => {
   function touches() {
     const now_ = new Set();
     for (const s of built) {
-      if (s.gone || s.kind === 'spinner' || !s.scripts.length) continue;
+      if (s.gone || s.kind === 'spinner' || !s.scripts.length || s.canTouch === false) continue;
       const b = s.b, at = b.m.position;
       if (Math.abs(p.x - at.x) < HALF + b.w + .06 && Math.abs(p.z - at.z) < HALF + b.d + .06 && p.y < at.y + b.h + .06 && p.y + TALL > at.y - b.h - .06) now_.add(s);
     }
@@ -435,7 +471,7 @@ const Obby = (() => {
   function die() {
     if (dead || won) return;
     if (arena()) { deaths++; hp = 0; dead = 3; } else { falls++; dead = 1.6; }
-    held = 0; hotbar(); shatter(model); model.visible = false;
+    toolEvent(held, 'Unequipped'); held = 0; hotbar(); shatter(model); model.visible = false; Sound.play('die');
     if (scripts) scripts.died();
   }
   // Standing still breathes and blinks; otherwise run or jump
@@ -554,7 +590,7 @@ const Obby = (() => {
     const old = best(), record = !old || time < old;
     if (record) try { localStorage.setItem(bestKey, time); } catch (e) {}
     $('obbyResult').textContent = `${show(time)} with ${falls} falls.` + (record ? ' New best time!' : '');
-    $('obbyWin').hidden = false; hud();
+    $('obbyWin').hidden = false; hud(); Sound.play('win');
   }
 
   function step() {
@@ -580,7 +616,7 @@ const Obby = (() => {
     v.z += ((-side * Math.sin(yaw) - fwd * Math.cos(yaw)) * SPEED - v.z) * ease;
 
     coyote = ground ? .1 : coyote - STEP; buffer -= STEP;
-    if (buffer > 0 && coyote > 0) { v.y = JUMP; buffer = coyote = 0; }
+    if (buffer > 0 && coyote > 0) { v.y = JUMP; buffer = coyote = 0; Sound.play('jump'); }
     v.y -= GRAVITY * STEP;
     if (custom()) {
       if (scripts) { scripts.frame(STEP); if (dead) return; }
@@ -600,7 +636,7 @@ const Obby = (() => {
     }
 
     checks.forEach((c, i) => {
-      if (ground === c.b && i > stage) { stage = i; c.b.m.material.color.set('#2bb24c'); }
+      if (ground === c.b && i > stage) { stage = i; c.b.m.material.color.set('#2bb24c'); Sound.play('checkpoint'); }
     });
     const hit = hazards.some(overlaps) || spinners.some(({ bar }) => {
       if (p.y > bar.m.position.y + bar.h) return false;
@@ -762,6 +798,8 @@ const Obby = (() => {
   }
   const release = () => { keys = {}; stick.x = stick.y = 0; $('obbyKnob').style.transform = ''; };
 
+  // Roblox's names for keys, for UserInputService
+  const keyName = code => code.replace(/^Key/, '').replace(/^Digit(\d)$/, (all, n) => ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'][n]).replace(/^Shift(Left|Right)$/, '$1Shift').replace(/^Arrow(\w+)$/, '$1');
   function controls() {
     addEventListener('resize', resize);
     addEventListener('blur', release);
@@ -793,8 +831,9 @@ const Obby = (() => {
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       if (e.code === 'Space' && !e.repeat) buffer = .12;
       keys[e.code] = true;
+      if (scripts && !e.repeat) scripts.key(keyName(e.code), true);
     });
-    addEventListener('keyup', e => { keys[e.code] = false; });
+    addEventListener('keyup', e => { keys[e.code] = false; if (running && scripts) scripts.key(keyName(e.code), false); });
 
     document.addEventListener('pointerlockchange', () => {
       // Esc frees the mouse before the page sees the key, so open the menu here
@@ -859,7 +898,8 @@ const Obby = (() => {
     const size = SIZES[custom() ? 'big' : 'small'];
     ({ HALF, TALL, SPEED, JUMP, GRAVITY, SCALE } = size); BIG = custom() ? 2.3 : 1;
     cam.far = custom() ? 1200 : 200;
-    held = 0; hotbar();
+    held = 0;
+    starterPack(); hotbar();
     source = level3 ? level3.parts : []; unit = 1; built = [];
     if (custom()) customLevel(); else if (remix) remixLevel(remix); else if (arena()) arenaLevel(); else level();
     model = Avatar.build({ ...look, gear: null }); model.scale.setScalar(SCALE); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
