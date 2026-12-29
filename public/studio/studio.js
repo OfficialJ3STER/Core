@@ -25,7 +25,9 @@ function tile(template, title, small, open) {
 async function showHome() {
   screen('home'); $('homeErr').textContent = '';
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
-  $('heading').textContent = tab === 'new' ? 'Create a new project' : 'My Projects';
+  $('heading').textContent = { new: 'Create a new project', mine: 'My Projects', docs: 'Documentation' }[tab];
+  $('docs').hidden = tab !== 'docs'; $('tiles').hidden = tab === 'docs';
+  if (tab === 'docs') { if (!$('docs').src) $('docs').src = 'docs.html'; return; }
   if (tab === 'new') {
     $('tiles').replaceChildren(...Object.entries(TEMPLATES).map(([id, [title, about]]) => tile(id, title, about, () => {
       picked = id; $('name').value = `My ${title}`; $('createErr').textContent = ''; $('create').showModal(); $('name').select();
@@ -103,6 +105,7 @@ function print(kind, text) {
   out.scrollTop = out.scrollHeight;
 }
 $('publish').onclick = publish;
+$('docsOpen').onclick = () => { const frame = $('docsDlg').querySelector('iframe'); if (!frame.src) frame.src = 'docs.html'; $('docsDlg').showModal(); };
 $('test').onclick = test;
 $('unpublish').onclick = async () => {
   try { await api(`/api/projects/${current}/publish`, 'DELETE'); $('unpublish').hidden = true; $('state').textContent = 'Removed from Core.'; }
