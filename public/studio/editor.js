@@ -7,8 +7,10 @@ const Editor = (() => {
   const CAMERA = { fov: 60, minZoom: 0, maxZoom: 70, mode: 'classic' };
   let view = { ...CAMERA };
   let yaw = 0, pitch = 0, keys = {}, drag = null;
+  let base = new Map(), holding = false, others = []; // for undo, and for Team Create
+  const newKey = () => 'k' + Math.random().toString(36).slice(2, 12);
 
-  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.id = d.id; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; m.userData.canTouch = d.canTouch !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
+  const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.id = d.id; m.userData.key = d.key || newKey(); m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; m.userData.canTouch = d.canTouch !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
   function free(m) {
     scene.remove(m);
     m.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
@@ -17,7 +19,7 @@ const Editor = (() => {
   const copy = list => list.map(x => ({ name: x.name, type: x.type, source: x.source }));
   function data(m) {
     const u = m.userData;
-    return { name: m.name, shape: u.shape, color: '#' + m.material.color.getHexString(),
+    return { key: u.key, name: m.name, shape: u.shape, color: '#' + m.material.color.getHexString(),
       pos: round(m.position.toArray()), size: round(m.scale.toArray()),
       rot: round([m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg)), grid: u.grid,
       ...(u.mat !== 'plastic' && { mat: u.mat }),
@@ -28,9 +30,9 @@ const Editor = (() => {
       ...(u.scripts.length && { scripts: copy(u.scripts) }) };
   }
   // everything in the project, the way it's saved
-  const serialize = () => [...guis, ...folders.map(f => ({ name: f.name, shape: f.tool ? 'tool' : 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
-    ...(night ? [{ name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : []),
-    ...(Object.keys(CAMERA).some(k => view[k] !== CAMERA[k]) ? [{ name: 'Camera', shape: 'camera', ...view }] : [])];
+  const serialize = () => [...guis, ...folders.map(f => ({ key: f.key, name: f.name, shape: f.tool ? 'tool' : 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ key: g.key, name: g.name, shape: g.type, source: g.source, in: g.in })),
+    ...(night ? [{ key: 'lighting', name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : []),
+    ...(Object.keys(CAMERA).some(k => view[k] !== CAMERA[k]) ? [{ key: 'camera', name: 'Camera', shape: 'camera', ...view }] : [])];
   const snapshot = () => JSON.stringify(serialize());
   const scriptCount = () => parts.reduce((n, m) => n + m.userData.scripts.length, globals.length);
 
@@ -51,9 +53,9 @@ const Editor = (() => {
       if (d.shape === 'block' && d.name === 'Ground' && d.color === '#5f9e47') d = { ...d, shape: 'terrain', mat: 'grass', pos: [d.pos[0], d.pos[1] + d.size[1] / 2 - 8, d.pos[2]], size: [d.size[0], 16, d.size[2]] };
       if (d.shape === 'lighting') return;
       if (d.shape === 'camera') { view = { fov: d.fov, minZoom: d.minZoom, maxZoom: d.maxZoom, mode: d.mode }; return; }
-      if (/script$/.test(d.shape)) globals.push({ name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
-      else if (GUI_LIST.includes(d.shape)) guis.push({ ...d });
-      else if (d.shape === 'folder' || d.shape === 'tool') folders.push({ name: d.name, id: d.id, in: d.in || 'workspace', ...(d.shape === 'tool' && { tool: true }) });
+      if (/script$/.test(d.shape)) globals.push({ key: d.key || newKey(), name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
+      else if (GUI_LIST.includes(d.shape)) guis.push({ ...d, key: d.key || newKey() });
+      else if (d.shape === 'folder' || d.shape === 'tool') folders.push({ key: d.key || newKey(), name: d.name, id: d.id, in: d.in || 'workspace', ...(d.shape === 'tool' && { tool: true }) });
       else make(d);
     });
     show(); drawGui();
@@ -67,16 +69,16 @@ const Editor = (() => {
       if (picked && picked.gui === g) e.style.outline = '2px solid #4da3ff';
       e.onpointerdown = down => {
         const x = down.clientX - g.x, y = down.clientY - g.y;
-        e.setPointerCapture(down.pointerId);
+        e.setPointerCapture(down.pointerId); holding = true;
         e.onpointermove = m => { g.x = Math.round(m.clientX - x); g.y = Math.round(m.clientY - y); e.style.left = g.x + 'px'; e.style.top = g.y + 'px'; };
-        e.onpointerup = () => { e.onpointermove = null; select([]); picked = { gui: g }; commit(); };
+        e.onpointerup = () => { holding = false; e.onpointermove = null; select([]); picked = { gui: g }; commit(); };
       };
       return e;
     }));
   }
   function addGui(shape) {
     if (guis.length >= 100) return api.onNotice('A project can hold up to 100 UI objects.');
-    const g = { name: unique(NAMES[shape]), shape, color: shape === 'textbutton' ? '#3a5f9e' : '#33353b', x: 40, y: 40, w: shape === 'frame' ? 240 : 160, h: shape === 'frame' ? 140 : 44, text: shape === 'textbutton' ? 'Button' : 'Label' };
+    const g = { key: newKey(), name: unique(NAMES[shape]), shape, color: shape === 'textbutton' ? '#3a5f9e' : '#33353b', x: 40, y: 40, w: shape === 'frame' ? 240 : 160, h: shape === 'frame' ? 140 : 44, text: shape === 'textbutton' ? 'Button' : 'Label' };
     guis.push(g); select([]); picked = { gui: g }; commit();
   }
   // a folder or a part with something inside it, by id
@@ -117,20 +119,20 @@ const Editor = (() => {
   }
   function addFolder(key) {
     if (folders.length >= 100) return api.onNotice('A project can hold up to 100 folders.');
-    const folder = { name: unique('Folder'), id: 'f' + Math.random().toString(36).slice(2, 10), in: key };
+    const folder = { key: newKey(), name: unique('Folder'), id: 'f' + Math.random().toString(36).slice(2, 10), in: key };
     folders.push(folder); select([]); picked = { folder }; commit();
   }
   // a new tool comes with a handle, a blade and a script, ready to change
   function addTool(into) {
     if (folders.length >= 100) return api.onNotice('A project can hold up to 100 folders and tools.');
     if (parts.length + 2 > 1000 || scriptCount() >= 60) return api.onNotice('There is no room for another tool.');
-    const tool = { name: unique('Tool'), id: 'f' + Math.random().toString(36).slice(2, 10), in: into, tool: true };
+    const tool = { key: newKey(), name: unique('Tool'), id: 'f' + Math.random().toString(36).slice(2, 10), in: into, tool: true };
     folders.push(tool);
     const at = ahead(), x = Math.round(at.x), y = Math.round(at.y) + 3, z = Math.round(at.z);
     const piece = (name, color, dz, size) => make({ name, shape: 'block', color, pos: [x, y, z + dz], size, rot: [0, 0, 0], in: tool.id });
     const handle = piece('Handle', '#5b3a22', 0, [.5, .5, 1.6]);
     piece('Blade', '#dfe7ea', 3.3, [.7, .25, 5]);
-    globals.push({ name: unique('ToolScript'), type: 'localscript', in: tool.id, source: 'local tool = script.Parent\n\ntool.Equipped:Connect(function()\n  print("Took out " .. tool.Name)\nend)\n\ntool.Activated:Connect(function()\n  print("Used " .. tool.Name)\nend)\n' });
+    globals.push({ key: newKey(), name: unique('ToolScript'), type: 'localscript', in: tool.id, source: 'local tool = script.Parent\n\ntool.Equipped:Connect(function()\n  print("Took out " .. tool.Name)\nend)\n\ntool.Activated:Connect(function()\n  print("Used " .. tool.Name)\nend)\n' });
     show(); select(handle); commit();
   }
   function relight() { if (sun) sun.dispose(); sun = Light.apply(renderer, scene, night); }
@@ -139,7 +141,7 @@ const Editor = (() => {
     night = false; relight();
     load(project.parts || starter(project.template));
     outlines = new THREE.Group(); pivot = new THREE.Object3D(); scene.add(outlines, pivot, gizmo);
-    history = [snapshot()]; saved = history[0];
+    history = []; base = byKey(serialize()); saved = snapshot();
   }
 
   // Selection, editing and undo
@@ -166,6 +168,7 @@ const Editor = (() => {
   }
   let from = null;
   function grab() {
+    holding = true;
     if (gizmo.object === pivot) sel.forEach(m => pivot.attach(m));
     from = { position: gizmo.object.position.clone(), scale: gizmo.object.scale.clone() };
   }
@@ -185,6 +188,7 @@ const Editor = (() => {
     outlines.children.forEach(o => o.update());
   }
   function drop() {
+    holding = false;
     const together = gizmo.object === pivot;
     if (together) sel.forEach(m => { scene.attach(m); Parts.retile(m); });
     commit();
@@ -199,15 +203,65 @@ const Editor = (() => {
       if (m.scale.toArray().join() !== before) Parts.retile(m);
     });
     outline(); drawGui();
-    const now = snapshot();
-    if (now !== history[history.length - 1]) { history.push(now); if (history.length > 100) history.shift(); }
+    const now = byKey(serialize()), changed = [];
+    new Set([...base.keys(), ...now.keys()]).forEach(key => { if (base.get(key) !== now.get(key)) changed.push({ key, before: base.get(key) }); });
+    if (changed.length) { history.push(changed); if (history.length > 100) history.shift(); }
+    base = now;
     api.onChange();
   }
+  const byKey = list => new Map(list.map(d => [d.key, JSON.stringify(d)]));
   function undo() {
-    if (history.length < 2) return;
-    const at = sel.map(m => parts.indexOf(m));
-    history.pop(); gizmo.detach(); sel = []; load(JSON.parse(history[history.length - 1]));
-    api.onReload(); select(at.map(i => parts[i]));
+    const last = history.pop();
+    if (last) apply(last.map(c => ({ key: c.key, item: c.before ? JSON.parse(c.before) : null })));
+  }
+  // change just these things, leaving everything else (and what's selected) alone
+  function apply(changes) {
+    if (!changes.length) return;
+    gizmo.detach();
+    const moved = new Map(); // open scripts that were replaced or removed
+    changes.forEach(({ key, item }) => {
+      if (key === 'lighting') { const dark = !!item && item.mat === 'night'; if (dark !== night) { night = dark; relight(); } return; }
+      if (key === 'camera') { view = item ? { fov: item.fov, minZoom: item.minZoom, maxZoom: item.maxZoom, mode: item.mode } : { ...CAMERA }; return; }
+      const mesh = parts.find(m => m.userData.key === key), folder = folders.find(f => f.key === key), global = globals.find(g => g.key === key), ui = guis.find(g => g.key === key);
+      if (mesh) {
+        const m = item ? make(item) : null;
+        if (m) parts.splice(parts.indexOf(m), 1);
+        parts.splice(parts.indexOf(mesh), 1, ...(m ? [m] : []));
+        sel = sel.map(x => x === mesh ? m : x).filter(Boolean);
+        mesh.userData.scripts.forEach(x => moved.set(x, m && m.userData.scripts.find(y => y.name === x.name && y.type === x.type) || null));
+        if (picked && picked.owner === mesh) picked = moved.get(picked.script) ? { owner: m, script: moved.get(picked.script) } : null;
+        free(mesh);
+      } else if (ui) {
+        if (item) Object.assign(ui, item); else { guis.splice(guis.indexOf(ui), 1); if (picked && picked.gui === ui) picked = null; }
+      } else if (folder) {
+        if (item) Object.assign(folder, { name: item.name, id: item.id, in: item.in || 'workspace' }); else { folders.splice(folders.indexOf(folder), 1); if (picked && picked.folder === folder) picked = null; }
+      } else if (global) {
+        if (item) Object.assign(global, { name: item.name, source: item.source, in: item.in || 'server' });
+        else { globals.splice(globals.indexOf(global), 1); moved.set(global, null); if (picked && picked.script === global) picked = null; }
+      } else if (item) {
+        if (/script$/.test(item.shape)) globals.push({ key, name: item.name, type: item.shape, source: item.source, in: item.in || 'server' });
+        else if (GUI_LIST.includes(item.shape)) guis.push({ ...item });
+        else if (item.shape === 'folder' || item.shape === 'tool') folders.push({ key, name: item.name, id: item.id, in: item.in || 'workspace', ...(item.shape === 'tool' && { tool: true }) });
+        else make(item);
+      }
+    });
+    const now = byKey(serialize());
+    changes.forEach(c => { if (now.has(c.key)) base.set(c.key, now.get(c.key)); else base.delete(c.key); });
+    show(); outline(); attach(); drawGui();
+    api.onApplied(moved); api.onChange();
+  }
+  // coloured boxes around what teammates have selected
+  const marks = new Map();
+  function mark() {
+    if (!scene) return;
+    const wanted = new Set(others), live = new Set();
+    parts.forEach(m => {
+      if (!wanted.has(m.userData.key) || !m.visible) return;
+      let box = marks.get(m);
+      if (!box) { box = new THREE.BoxHelper(m, 0xffb020); marks.set(m, box); scene.add(box); }
+      box.update(); live.add(m);
+    });
+    marks.forEach((box, m) => { if (!live.has(m)) { scene.remove(box); box.geometry.dispose(); box.material.dispose(); marks.delete(m); } });
   }
   // where new things go: in front of the camera, on whatever is there
   function ahead() {
@@ -244,7 +298,7 @@ const Editor = (() => {
   function addScript(type, into) {
     if (scriptCount() >= 60) return api.onNotice('A project can hold up to 60 scripts.');
     if (!into) into = (picked && picked.owner) || the() || 'server';
-    const script = { name: unique(NAMES[type]), type, source: STARTERS[type] };
+    const script = { key: newKey(), name: unique(NAMES[type]), type, source: STARTERS[type] };
     let owner = null;
     // the part example only makes sense inside a part
     if (type === 'script' && typeof into === 'string') script.source = '-- A Script runs when the game starts.\nprint("Hello world!")\n';
@@ -258,7 +312,7 @@ const Editor = (() => {
   function duplicate() {
     if (picked && picked.script) {
       if (scriptCount() >= 60) return;
-      const script = { ...picked.script, name: unique(picked.script.name) }, owner = picked.owner;
+      const script = { ...picked.script, key: newKey(), name: unique(picked.script.name) }, owner = picked.owner;
       (owner ? owner.userData.scripts : globals).push(script); pickScript(owner, script); return commit();
     }
     const from = sel.filter(m => m.userData.shape !== 'spawn');
@@ -267,7 +321,7 @@ const Editor = (() => {
     if (lights() + from.filter(m => Parts.isLight(m.userData.shape)).length > 16) return api.onNotice('A project can hold up to 16 lights.');
     const box = bounds(from), wide = Math.max(1, Math.round(box.max.x - box.min.x));
     select(from.map(m => {
-      const d = data(m); d.pos[0] += wide; delete d.id;
+      const d = data(m); d.pos[0] += wide; delete d.id; delete d.key;
       if (scriptCount() + (d.scripts || []).length > 60) delete d.scripts;
       return make(d);
     }));
@@ -390,6 +444,7 @@ const Editor = (() => {
     if (!w || !h) return;
     const size = renderer.getSize(new THREE.Vector2());
     if (size.x !== w || size.y !== h) { renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
+    mark();
     sun.follow(new THREE.Vector3(0, 0, -20).applyQuaternion(cam.quaternion).add(cam.position));
     renderer.render(scene, cam);
   }
@@ -507,7 +562,7 @@ const Editor = (() => {
   // Toolbox: what's selected, as a list that can be uploaded
   function capture() {
     if (picked && picked.script) { const x = picked.script; return [{ name: x.name, shape: x.type, source: x.source }]; }
-    return sel.filter(m => m.userData.shape !== 'spawn').map(m => ({ ...data(m), in: undefined, id: undefined }));
+    return sel.filter(m => m.userData.shape !== 'spawn').map(m => ({ ...data(m), key: undefined, in: undefined, id: undefined }));
   }
   // puts an uploaded item in front of the camera, keeping its layout
   function place(list) {
@@ -515,18 +570,22 @@ const Editor = (() => {
     const added = solid.reduce((n, d) => n + (d.scripts || []).length, loose.length);
     if (parts.length + solid.length > 1000 || scriptCount() + added > 60 || lights() + solid.filter(d => Parts.isLight(d.shape)).length > 16)
       return api.onNotice('That would go over the part, light or script limit.');
-    loose.forEach(d => globals.push({ name: unique(d.name), type: d.shape, source: d.source, in: 'server' }));
+    loose.forEach(d => globals.push({ key: newKey(), name: unique(d.name), type: d.shape, source: d.source, in: 'server' }));
     if (solid.length) {
       const at = ahead(), mid = i => solid.reduce((n, d) => n + d.pos[i], 0) / solid.length;
       const low = Math.min(...solid.map(d => d.pos[1] - d.size[1] / 2));
       const shift = [Math.round(at.x - mid(0)), Math.round(at.y - low), Math.round(at.z - mid(2))];
-      select(solid.map(d => make({ ...d, id: undefined, in: undefined, name: unique(d.name), pos: d.pos.map((v, i) => v + shift[i]) })));
+      select(solid.map(d => make({ ...d, key: undefined, id: undefined, in: undefined, name: unique(d.name), pos: d.pos.map((v, i) => v + shift[i]) })));
     }
     commit();
   }
   const api = {
     capture, place, move, settings,
-    onChange() {}, onSave() {}, onOpen() {}, onReload() {}, onNotice() {},
+    onChange() {}, onApplied() {}, apply,
+    busy: () => holding,
+    selectedKeys: () => sel.map(m => m.userData.key),
+    others(list) { others = list; },
+    onSave() {}, onOpen() {}, onReload() {}, onNotice() {},
     add, addScript, duplicate, remove, undo, change, setMode, setSnap, focus, home, commit, tree, selectAll,
     mode: () => mode,
     selected: current,
@@ -551,7 +610,7 @@ const Editor = (() => {
     },
     close() {
       if (!frame) return;
-      cancelAnimationFrame(frame); frame = 0; keys = {};
+      cancelAnimationFrame(frame); frame = 0; keys = {}; holding = false; others = []; marks.clear();
       gizmo.detach(); scene.remove(gizmo);
       scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     }

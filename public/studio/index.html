@@ -146,7 +146,7 @@ dialog label{display:grid;gap:4px;margin-bottom:8px}dialog select{font:inherit;c
 <div class="row"><button type="button" id="cancel">Cancel</button><button class="primary">Create</button></div>
 </form></dialog>
 <div id="editor" class="screen" hidden>
-<header id="bar"><button id="back">◂ Projects</button><strong id="title"></strong><button id="studioSet">Studio settings</button><button id="projectSet">Project settings</button><button id="docsOpen">Docs</button><span id="state" role="status"></span><button id="save">Save</button><button id="test">▶ Test</button><button id="publish" class="primary">Publish</button><button id="unpublish" hidden>Unpublish</button></header>
+<header id="bar"><button id="back">◂ Projects</button><strong id="title"></strong><button id="studioSet">Studio settings</button><span id="here" style="color:#ffc466"></span><button id="teamOpen">Team Create</button><button id="projectSet">Project settings</button><button id="docsOpen">Docs</button><span id="state" role="status"></span><button id="save">Save</button><button id="test">▶ Test</button><button id="publish" class="primary">Publish</button><button id="unpublish" hidden>Unpublish</button></header>
 <div id="tools">
 <span><button data-mode="select" title="Select (1)">Select</button><button data-mode="translate" title="Move (2)">Move</button><button data-mode="scale" title="Resize (3)">Resize</button><button data-mode="rotate" title="Rotate (4)">Rotate</button></span>
 <span><button id="dup" title="Ctrl+D">Duplicate</button><button id="remove" title="Delete key">Delete</button><button id="undo" title="Ctrl+Z">Undo</button></span>
@@ -167,6 +167,9 @@ dialog label{display:grid;gap:4px;margin-bottom:8px}dialog select{font:inherit;c
 <dialog id="studioDlg" aria-label="Studio settings"><h2>Studio settings</h2><label>Camera speed<input id="setSpeed" type="number" min="4" max="200"></label><label>Move step<input id="setMove" type="number" min="0.1" max="16" step="0.1"></label><label>Rotate step (degrees)<input id="setTurn" type="number" min="1" max="90"></label><form method="dialog" class="row"><button value="">Cancel</button><button value="ok" class="primary">Save</button></form></dialog>
 <dialog id="projectDlg" aria-label="Project settings"><h2>Project settings</h2><label>Name<input id="setName" maxlength="40"></label><label>Time of day<select id="setTime"><option value="day">Day</option><option value="night">Night</option></select></label><label>Genre<select id="setGenre"></select></label><label>Description<textarea id="setAbout" maxlength="200" rows="3" style="width:100%;font:inherit"></textarea></label><label>Thumbnail<input type="file" id="setThumb" accept="image/png,image/jpeg,image/webp"></label><img id="thumbView" alt="Your thumbnail" style="max-width:100%;max-height:150px;border-radius:6px" hidden><button type="button" id="thumbRemove" hidden>Remove thumbnail</button><p style="font-size:12px">The name, genre, description and thumbnail show on your game's page on Core. Keep them friendly.</p><form method="dialog" class="row"><button value="">Cancel</button><button value="ok" class="primary">Save</button></form></dialog>
 <div id="insert" role="menu" hidden></div>
+<dialog id="teamDlg" aria-label="Team Create"><h2>Team Create</h2><p id="teamNote"></p><ul id="teamList" style="list-style:none;margin:0;padding:0"></ul>
+<div id="teamAdd" style="display:flex;gap:8px;margin-top:10px"><select id="teamFriend" aria-label="Friend to invite" style="flex:1;font:inherit;color:inherit;background:#101113;padding:6px"></select><button class="primary" id="teamInvite">Invite</button></div>
+<p class="err" id="teamErr" role="alert"></p><form method="dialog" class="row"><button>Close</button></form></dialog>
 <dialog id="docsDlg" aria-label="Documentation" style="width:min(900px,94vw);height:88vh;padding:8px"><form method="dialog" style="text-align:right;margin:0 0 6px"><button>Close</button></form><iframe title="CoreX documentation" style="width:100%;height:calc(100% - 40px);border:0"></iframe></dialog>
 <iframe id="testFrame" title="Test your game" allow="fullscreen" hidden></iframe>
 <script src="../vendor/three.min.js"></script>
@@ -177,6 +180,7 @@ dialog label{display:grid;gap:4px;margin-bottom:8px}dialog select{font:inherit;c
 <script src="../scripts.js"></script>
 <script src="layout.js"></script>
 <script src="editor.js"></script>
+<script src="team.js"></script>
 <script src="studio.js"></script>
 </body>
 </html>

@@ -8,6 +8,7 @@ const multiplayer = require('./mp');
 const ITEMS = require('./items');
 const OFFICIAL = require('./official');
 const clean = require('./chat');
+const teamCreate = require('./team');
 const GENRES = ['All genres','Adventure','Obby','Fighting','Roleplay','Simulator','Tycoon','Racing','Shooter','Horror','Puzzle','Hangout','Building','Sports'];
 // a small picture stored as text
 const picture = (data, most) => typeof data === 'string' && data.length <= most && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(data);
@@ -213,7 +214,11 @@ app.post('/api/friends/:name', signedIn(async (req, res, me) => {
 // Remove a friend, decline a request or cancel one you sent
 app.delete('/api/friends/:name', signedIn(async (req, res, me) => {
   const other = await findUser(req.params.name);
-  if (other) await pool.query(`DELETE FROM friendships WHERE ${PAIR}`, [me.id, other.id]);
+  if (other) {
+    await pool.query(`DELETE FROM friendships WHERE ${PAIR}`, [me.id, other.id]);
+    // and they can no longer edit each other's projects
+    await pool.query('DELETE FROM project_team t USING projects p WHERE p.id=t.project_id AND ((p.user_id=$1 AND t.user_id=$2) OR (p.user_id=$2 AND t.user_id=$1))', [me.id, other.id]);
+  }
   res.json({});
 }));
 
@@ -407,7 +412,9 @@ app.put('/api/wear', signedIn(async (req, res, me) => {
 // CoreX studio projects. Each player only ever sees their own.
 const TEMPLATES = ['baseplate', 'grass', 'empty'];
 app.get('/api/projects', signedIn(async (req, res, me) => {
-  const { rows } = await pool.query('SELECT id,name,template,updated_at AS updated,published IS NOT NULL AS published FROM projects WHERE user_id=$1 ORDER BY updated_at DESC', [me.id]);
+  const { rows } = await pool.query(`SELECT p.id,p.name,p.template,p.updated_at AS updated,p.published IS NOT NULL AS published,p.user_id<>$1 AS shared,u.username AS by
+    FROM projects p JOIN users u ON u.id=p.user_id
+    WHERE p.user_id=$1 OR EXISTS(SELECT 1 FROM project_team t WHERE t.project_id=p.id AND t.user_id=$1) ORDER BY p.updated_at DESC`, [me.id]);
   res.json({ projects: rows });
 }));
 app.post('/api/projects', signedIn(async (req, res, me) => {
@@ -473,12 +480,16 @@ function cleanParts(list) {
       ...(p.decals && p.decals.length && { decals: p.decals.map(d => ({ face: d.face, image: d.image })) }),
       ...(p.scripts && p.scripts.length && { scripts: p.scripts.map(s => ({ name: s.name, type: s.type, source: s.source })) }) });
   }
+  out.forEach((o, i) => { if (/^[a-z0-9]{1,16}$/.test(list[i].key)) o.key = list[i].key; });
   return out;
 }
+const team = teamCreate({ app, pool, signedIn, cleanParts, projectId, findUser });
 app.get('/api/projects/:id', signedIn(async (req, res, me) => {
-  const r = await pool.query('SELECT id,name,template,parts,description,genre,thumbnail,published IS NOT NULL AS published FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
-  if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
-  res.json(r.rows[0]);
+  const id = projectId(req), can = await team.access(id, me.id);
+  if (!can) return res.status(404).json({ error: 'Project not found.' });
+  await team.load(id);
+  const r = await pool.query('SELECT id,name,template,parts,description,genre,thumbnail,published IS NOT NULL AS published FROM projects WHERE id=$1', [id]);
+  res.json({ ...r.rows[0], owner: can.owner, team: can.team });
 }));
 app.put('/api/projects/:id/name', signedIn(async (req, res, me) => {
   const name = String((req.body || {}).name || '').trim();
@@ -489,6 +500,10 @@ app.put('/api/projects/:id/name', signedIn(async (req, res, me) => {
 app.put('/api/projects/:id', signedIn(async (req, res, me) => {
   const parts = cleanParts((req.body || {}).parts);
   if (!parts) return res.status(400).json({ error: "Couldn't save. A project can hold up to 1,000 parts, 16 lights and 60 scripts." });
+  // saving the whole project at once would undo what teammates just did
+  const can = await team.access(projectId(req), me.id);
+  if (can && can.team) return res.status(409).json({ error: 'This is a team project now. Open it again to keep building.' });
+  team.forget(projectId(req));
   const r = await pool.query('UPDATE projects SET parts=$3, updated_at=now() WHERE id=$1 AND user_id=$2', [projectId(req), me.id, JSON.stringify(parts)]);
   if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
   res.json({});

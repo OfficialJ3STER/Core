@@ -12,7 +12,7 @@ async function api(url, method, body) {
   return d;
 }
 function screen(id) {
-  if (id !== 'editor') Editor.close();
+  if (id !== 'editor') { Team.stop(); Editor.close(); }
   if (id !== 'home') $('create').close();
   for (const s of ['need', 'login', 'home', 'editor']) $(s).hidden = s !== id;
 }
@@ -40,19 +40,20 @@ async function showHome() {
     if (tab !== 'mine') return;
     if (!projects.length) $('tiles').replaceChildren(el('p', '', 'No projects yet. Choose New to make one.'));
     else $('tiles').replaceChildren(...projects.map(p => {
-      const wrap = el('div', 'project'), del = el('button', 'del', 'Delete');
+      const word = p.shared ? 'Leave' : 'Delete';
+      const wrap = el('div', 'project'), del = el('button', 'del', word);
       del.onclick = async () => {
-        if (del.textContent === 'Delete') { del.textContent = 'Click again to delete'; return; }
-        try { await api('/api/projects/' + p.id, 'DELETE'); showHome(); } catch (e) { $('homeErr').textContent = e.message; }
+        if (del.textContent === word) { del.textContent = 'Click again to ' + word.toLowerCase(); return; }
+        try { await api('/api/projects/' + p.id + (p.shared ? '/team/' + encodeURIComponent($('who').textContent) : ''), 'DELETE'); showHome(); } catch (e) { $('homeErr').textContent = e.message; }
       };
-      wrap.append(tile(p.template, p.name, new Date(p.updated).toLocaleDateString(), () => openProject(p)), del);
+      wrap.append(tile(p.template, p.name, p.shared ? 'Team Create · ' + p.by : new Date(p.updated).toLocaleDateString(), () => openProject(p)), del);
       return wrap;
     }));
   } catch (e) { $('homeErr').textContent = e.message; }
 }
 
 let current = 0, saving = false, leaving = false;
-let projectName = '';
+let projectName = '', owns = true;
 let gamePage = {}, newThumb; // what the game's page on Core shows
 function showThumb(src) { $('thumbView').hidden = $('thumbRemove').hidden = !src; if (src) $('thumbView').src = src; }
 async function openProject(p) {
@@ -65,10 +66,13 @@ async function openProject(p) {
   $('code').hidden = true; editing = null; $('output').replaceChildren();
   screen('editor'); $('title').textContent = project.name;
   try { Editor.open(project); } catch (e) { tab = 'mine'; await showHome(); $('homeErr').textContent = "This computer can't run the 3D editor."; return; }
-  $('unpublish').hidden = !project.published;
+  owns = project.owner;
+  $('publish').hidden = !owns; $('unpublish').hidden = !owns || !project.published;
+  if (project.team) Team.start(current);
   panels(); $('canvas').focus();
 }
 async function save() {
+  if (Team.on()) return Team.now();
   if (saving) return;
   saving = true; $('state').textContent = 'Saving…';
   const parts = Editor.parts();
@@ -117,7 +121,8 @@ $('unpublish').onclick = async () => {
 function input(type, value, label, change) {
   const i = el('input'); i.type = type; i.value = value; i.setAttribute('aria-label', label);
   if (type === 'number') i.step = 'any';
-  i.onchange = () => change(i.value);
+  if (type !== 'checkbox') i.dataset.was = i.value;
+  i.onchange = () => { if (i.dataset.was !== undefined) i.dataset.was = i.value; change(i.value); };
   return i;
 }
 const svg = (body, color) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="${color}" aria-hidden="true" style="vertical-align:-2px;margin-right:4px">${body}</svg>`;
@@ -181,7 +186,10 @@ function panels() {
     }));
   }
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === Editor.mode()));
-  $('state').textContent = Editor.dirty() ? '● Unsaved changes' : 'Saved';
+  $('state').textContent = Team.on() ? (Editor.dirty() ? 'Sharing changes…' : 'Saved for the team') : Editor.dirty() ? '● Unsaved changes' : 'Saved';
+  // don't wipe a box you're halfway through typing in, say because a teammate changed something
+  const box = document.activeElement;
+  if (box && $('props').contains(box) && box.dataset.was !== undefined && box.value !== box.dataset.was) return;
   const d = Editor.selected();
   if (!d) return $('props').replaceChildren(el('span', '', 'Nothing'), el('span', '', 'Select something'));
   if (d.kind === 'many') return $('props').replaceChildren(el('span', '', 'Selected'), el('span', '', `${d.count} parts`),
@@ -325,7 +333,7 @@ function closeCode() {
   if (!editing) return;
   editing = null; $('code').hidden = true; Editor.commit(); $('canvas').focus();
 }
-$('source').oninput = () => { editing.source = $('source').value; paint(); hint(); check(); $('state').textContent = '● Unsaved changes'; };
+$('source').oninput = () => { editing.source = $('source').value; paint(); hint(); check(); $('state').textContent = Team.on() ? 'Sharing changes…' : '● Unsaved changes'; };
 $('source').onkeydown = e => {
   const s = e.target;
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); Editor.commit(); save(); }
@@ -346,6 +354,16 @@ Editor.onReload = () => { editing = null; $('code').hidden = true; };
 Editor.onNotice = text => print('warn', text);
 Editor.onChange = panels;
 Editor.onSave = save;
+// a teammate changed things, so keep the open script up to date
+Editor.onApplied = moved => {
+  if (!editing) return;
+  if (moved.has(editing)) { editing = moved.get(editing); if (!editing) { $('code').hidden = true; return; } }
+  const s = $('source');
+  $('codeName').textContent = editing.name;
+  if (s.value === editing.source) return;
+  const at = s.selectionStart, end = s.selectionEnd;
+  s.value = editing.source; s.setSelectionRange(at, end); paint(); check();
+};
 $('save').onclick = save;
 $('snap').onchange = () => { Editor.setSnap($('snap').checked); $('snap').blur(); };
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { b.blur(); Editor.setMode(b.dataset.mode); });
@@ -451,6 +469,8 @@ $('studioDlg').onclose = () => {
 };
 $('projectSet').onclick = () => {
   $('setName').value = projectName;
+  // only the owner changes the game's name and page
+  for (const id of ['setName', 'setGenre', 'setAbout', 'setThumb', 'thumbRemove']) $(id).disabled = !owns;
   $('setTime').value = Editor.parts().some(p => p.shape === 'lighting' && p.mat === 'night') ? 'night' : 'day';
   if (!$('setGenre').options.length) $('setGenre').append(...['All genres','Adventure','Obby','Fighting','Roleplay','Simulator','Tycoon','Racing','Shooter','Horror','Puzzle','Hangout','Building','Sports'].map(g => new Option(g, g)));
   $('setGenre').value = gamePage.genre; $('setAbout').value = gamePage.description; $('setThumb').value = ''; newThumb = undefined; showThumb(gamePage.thumbnail);
@@ -459,6 +479,7 @@ $('projectSet').onclick = () => {
 $('projectDlg').onclose = async () => {
   if ($('projectDlg').returnValue !== 'ok') return;
   Editor.change('time', $('setTime').value);
+  if (!owns) return;
   const page = { description: $('setAbout').value.trim(), genre: $('setGenre').value, ...(newThumb !== undefined && { thumbnail: newThumb }) };
   try {
     const saved = await api(`/api/projects/${current}/page`, 'PUT', page);

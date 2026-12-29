@@ -93,3 +93,9 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS scripted boolean NOT NULL DEFAULT 
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS genre text NOT NULL DEFAULT 'All genres';
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS thumbnail text;
+-- Team Create: friends who can edit a project with its owner
+CREATE TABLE IF NOT EXISTS project_team (
+  project_id int NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  user_id int NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY (project_id, user_id)
+);
