@@ -88,3 +88,4 @@ CREATE TABLE IF NOT EXISTS quick_codes (
   code_hash text NOT NULL UNIQUE,
   expires_at timestamptz NOT NULL
 );
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS scripted boolean NOT NULL DEFAULT false;

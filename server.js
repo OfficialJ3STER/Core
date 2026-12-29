@@ -174,6 +174,8 @@ app.get('/api/friends', signedIn(async (req, res, me) => {
     outgoing: rows.filter(r => !r.accepted && r.sent).map(r => r.username),
     verified: rows.filter(r => r.verified).map(r => r.username),
     looks: Object.fromEntries(rows.map(r => [r.username, r.look])),
+    // the game each friend is in right now, so you can join them
+    playing: Object.fromEntries(rows.filter(r => r.accepted && mp.gameOf(r.id)).map(r => [r.username, mp.gameOf(r.id)])),
     // only accepted friends can see whether you're online
     status: Object.fromEntries(rows.filter(r => r.accepted).map(r => [r.username, status(r.id)]))
   });
@@ -247,6 +249,17 @@ app.delete('/api/account', limit, signedIn(async (req, res, me) => {
   res.json({});
 }));
 
+// The friends and items behind the numbers on a profile
+app.get('/api/users/:name/list', signedIn(async (req, res, me) => {
+  const u = (await pool.query('SELECT id,banned FROM users WHERE lower(username)=lower($1)', [req.params.name])).rows[0];
+  if (!u || (u.banned && !me.is_admin)) return res.status(404).json({ error: 'No player has that username.' });
+  const friends = await pool.query(
+    `SELECT u.username FROM friendships f JOIN users u ON u.id = CASE WHEN f.requester_id=$1 THEN f.addressee_id ELSE f.requester_id END
+     WHERE f.accepted AND $1 IN (f.requester_id, f.addressee_id) AND NOT u.banned ORDER BY lower(u.username)`, [u.id]);
+  const items = (await owned(u.id)).filter(r => Object.hasOwn(ITEMS, r.item)).map(r => ({ id: r.item, name: ITEMS[r.item].name, slot: ITEMS[r.item].slot, serial: r.serial }));
+  res.json({ friends: friends.rows.map(r => r.username), items });
+}));
+
 // Profiles. Everyone signed in can see the avatar, items and games. The About text and
 // online status are only for friends.
 app.get('/api/users/:name', signedIn(async (req, res, me) => {
@@ -264,7 +277,7 @@ app.get('/api/users/:name', signedIn(async (req, res, me) => {
     limited: !!lim[id], serial: (mine.find(r => r.item === id) || {}).serial || null }));
   res.json({ username: u.username, look: { ...u.look, ...u.wear, hat: u.hat }, verified: u.verified, admin: u.is_admin,
     joined: u.created_at, friends: n.rows[0].n, items: mine.length, wearing, games: games.rows, relation,
-    canAdd: u.allow_requests, bio: close || me.is_admin ? u.bio : null, status: close ? status(u.id) : null });
+    canAdd: u.allow_requests, bio: close || me.is_admin ? u.bio : null, status: close ? status(u.id) : null, playing: relation === 'friend' ? mp.gameOf(u.id) : null });
 }));
 
 app.put('/api/bio', signedIn(async (req, res, me) => {
@@ -649,6 +662,13 @@ async function syncOfficial() {
     await pool.query(
       `INSERT INTO projects (user_id,name,template,parts,official) SELECT id,$2,'baseplate',$3,$1 FROM users WHERE lower(username)=lower($4)
        ON CONFLICT (official) DO NOTHING`, [id, game.name, JSON.stringify(game.parts()), owner]);
+  }
+  // add the game scripts once, keeping whatever has been edited
+  const { rows } = await pool.query('SELECT id,official,parts FROM projects WHERE official IS NOT NULL AND NOT scripted');
+  for (const r of rows) {
+    const has = (r.parts || []).some(p => p.scripts || /script$/.test(p.shape));
+    const parts = has ? r.parts : OFFICIAL.addScripts(r.parts || [], r.official);
+    await pool.query('UPDATE projects SET parts=$2, scripted=true WHERE id=$1', [r.id, JSON.stringify(parts)]);
   }
 }
 

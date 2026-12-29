@@ -127,12 +127,15 @@ dialog label{display:grid;gap:4px;margin-bottom:8px}dialog select{font:inherit;c
 <p>Log in with your Core account.</p>
 <input id="u" placeholder="Username" aria-label="Username" autocomplete="username" required>
 <input id="p" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required>
-<button class="primary">Log in</button><p class="err" id="loginErr" role="alert"></p>
+<button class="primary">Log in</button>
+<p>Or use quick sign in: get a code from Settings on Core, or from CoreX on your other device.</p>
+<input id="quickCode" placeholder="Quick sign in code" aria-label="Quick sign in code" autocomplete="off" spellcheck="false" maxlength="12">
+<button type="button" class="primary" id="quickGo">Use code</button><p class="err" id="loginErr" role="alert"></p>
 </form></div>
 <div id="home" class="screen" hidden>
 <nav id="side"><div class="brand"><img src="icon.svg" alt="">COREX</div>
 <button data-tab="new" aria-pressed="true">＋ New</button><button data-tab="mine" aria-pressed="false">My Projects</button>
-<span class="last" id="who"></span><button id="logout">Log out</button></nav>
+<span class="last" id="who"></span><button id="codeShow">Quick sign in code</button><output id="codeOut" style="display:block;font:700 20px monospace;letter-spacing:2px;text-align:center"></output><small id="codeNote" style="display:block;text-align:center"></small><button id="logout">Log out</button></nav>
 <main id="content"><h1 id="heading"></h1><p class="err" id="homeErr" role="alert"></p><div class="grid" id="tiles"></div></main>
 </div>
 <dialog id="create"><form id="createForm">

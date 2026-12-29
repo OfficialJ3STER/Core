@@ -6,6 +6,7 @@ const Obby = (() => {
   const SIZES = { small: { HALF: .45, TALL: 1.7, SPEED: 7, JUMP: 11, GRAVITY: 30, SCALE: .42 }, big: { HALF: 1, TALL: 4.9, SPEED: 16, JUMP: 35, GRAVITY: 80, SCALE: 1.2 } };
   let HALF, TALL, SPEED, JUMP, GRAVITY, SCALE, BIG = 1;
   let built = [], touching = new Set(), scripts = null, health = 100;
+  let source = [], unit = 1; // the parts scripts were built from, and CoreX units per game unit
   let renderer, sun, level3 = null, floorY = -20, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
   let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
   let allowLock = true; // players can turn shift lock off in the menu
@@ -66,13 +67,13 @@ const Obby = (() => {
       }
       if (id === 0) {
         if (key === 'Name') return [me];
-        if (key === 'Position') return [p.x, p.y + TALL / 2, p.z];
-        return [key === 'Health' ? (dead ? 0 : health) : key === 'WalkSpeed' ? SPEED : JUMP];
+        if (key === 'Position') return [p.x * unit, (p.y + TALL / 2) * unit, p.z * unit];
+        return [key === 'Health' ? (dead ? 0 : health) : (key === 'WalkSpeed' ? SPEED : JUMP) * unit];
       }
       const part = built[id - 1], m = part && part.m;
       if (!m) return [];
-      if (key === 'Position') return m.position.toArray();
-      if (key === 'Size') return m.scale.toArray();
+      if (key === 'Position') return m.position.toArray().map(n => n * unit);
+      if (key === 'Size') return m.scale.toArray().map(n => n * unit);
       if (key === 'Rotation') return [m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg);
       if (key === 'Color') return [m.material.color.r, m.material.color.g, m.material.color.b];
       if (key === 'Transparency') return [1 - (m.material.transparent ? m.material.opacity : 1)];
@@ -99,17 +100,18 @@ const Obby = (() => {
       const v0 = values[0];
       if (id === 0) {
         if (key === 'Health') { health = num(v0, 0, 100); if (health <= 0) die(); }
-        else if (key === 'WalkSpeed') SPEED = num(v0, 0, 100);
-        else if (key === 'JumpPower') JUMP = num(v0, 0, 150);
-        else if (key === 'Position' && !dead) { p.fromArray(three(-4000, 4000)); p.y -= TALL / 2; v.set(0, 0, 0); ground = null; focus = null; }
+        else if (key === 'WalkSpeed') SPEED = num(v0, 0, 100) / unit;
+        else if (key === 'JumpPower') JUMP = num(v0, 0, 150) / unit;
+        else if (key === 'Position' && !dead) { p.fromArray(three(-4000, 4000)).divideScalar(unit); p.y -= TALL / 2; v.set(0, 0, 0); ground = null; focus = null; }
         return;
       }
       if (key.startsWith('Gui')) return gui(id, key, values);
       if (key === 'New' || key === 'Clone') {
         const from = key === 'Clone' && built[values[0] - 1];
-        const m = Parts.make(from ? { ...level3.parts.find(d => d.name === from.m.name), name: from.m.name, shape: from.m.userData.shape, color: '#' + from.m.material.color.getHexString(),
+        const m = Parts.make(from ? { ...source.find(d => d.name === from.m.name), name: from.m.name, shape: from.m.userData.shape, color: '#' + from.m.material.color.getHexString(),
           pos: from.m.position.toArray(), size: from.m.scale.toArray(), rot: [from.m.rotation.x, from.m.rotation.y, from.m.rotation.z].map(THREE.MathUtils.radToDeg), mat: from.m.userData.mat }
           : { name: 'Part', shape: 'block', color: '#a3a7b0', pos: [0, 10, 0], size: [4, 1, 2], rot: [0, 0, 0] });
+        if (!from) { m.position.divideScalar(unit); m.scale.divideScalar(unit); }
         scene.add(m);
         const light = Parts.isLight(m.userData.shape);
         const made = built[id - 1] = { m, id, scripts: [], collide: from ? from.collide : true, solid: !light, falls: from ? from.falls : false, vy: 0 };
@@ -122,8 +124,8 @@ const Obby = (() => {
       const before = m.position.clone();
       if (key === 'Destroy') { scene.remove(m); part.gone = true; solids = solids.filter(s => s !== part); if (ground === part) ground = null; }
       else if (key === 'Anchored') { part.falls = !v0 && part.solid; part.vy = 0; }
-      else if (key === 'Position') { m.position.fromArray(three(-4000, 4000)); moved = true; }
-      else if (key === 'Size') { m.scale.fromArray(three(.1, 1024)); Parts.retile(m); moved = true; }
+      else if (key === 'Position') { m.position.fromArray(three(-4000, 4000)).divideScalar(unit); moved = true; }
+      else if (key === 'Size') { m.scale.fromArray(three(.1, 1024)).divideScalar(unit); Parts.retile(m); moved = true; }
       else if (key === 'Rotation') { m.rotation.set(...three(-36000, 36000).map(THREE.MathUtils.degToRad)); moved = true; }
       else if (key === 'Color') { m.material.color.setRGB(...three(0, 1)); Parts.glow(m); }
       else if (key === 'Transparency') { const t = num(v0, 0, 1); m.material.transparent = t > 0; m.material.opacity = 1 - t; m.material.depthWrite = t === 0; m.material.visible = t < 1; m.material.needsUpdate = true; m.castShadow = t < .5 && !m.userData.noShadow; }
@@ -168,10 +170,10 @@ const Obby = (() => {
     scripts = null; stats.clear(); $('obbyLog').replaceChildren();
     let layer = document.getElementById('startLayer');
     if (!layer) { layer = document.createElement('div'); layer.id = 'startLayer'; layer.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:2'; $('obbyLog').parentNode.append(layer); }
-    const ui = level3.parts.filter(d => ['frame', 'textlabel', 'textbutton'].includes(d.shape));
+    const ui = source.filter(d => ['frame', 'textlabel', 'textbutton'].includes(d.shape));
     guiEls = ui.map((d, i) => { const e = Parts.gui(d); e.onclick = () => { e.blur(); if (scripts) scripts.click(i + 1); }; return e; });
     layer.replaceChildren(...guiEls);
-    const loose = level3.parts.filter(d => /script$/.test(d.shape)).map(d => ({ type: d.shape, name: d.name, source: d.source, in: d.in }));
+    const loose = source.filter(d => /script$/.test(d.shape)).map(d => ({ type: d.shape, name: d.name, source: d.source, in: d.in }));
     if (!loose.length && !built.some(b => b.scripts.length)) return;
     const list = built.map(b => ({ id: b.id, name: b.m.name, scripts: b.scripts }));
     try { scripts = Scripts.start(scriptHost, list, loose, ui); } catch (e) { scriptHost.log('error', 'Scripts could not start.'); }
@@ -309,26 +311,43 @@ const Obby = (() => {
 
   // The official account's published version of a built-in game. Parts behave by their name.
   function remixLevel(list) {
-    solids = []; hazards = []; movers = []; spinners = []; checks = []; goal = {};
+    solids = []; hazards = []; movers = []; spinners = []; checks = []; goal = {}; built = []; touching = new Set();
+    source = list; unit = 2.3;
     const speeds = [[1.4, 0], [1.9, 2], [2.3, 4]];
+    let moving = 0, turning = 0;
     const inWorkspace = key => { for (let i = 0, f; i < 101 && (f = list.find(x => x.id === key)); i++) key = f.in; return !key || key === 'workspace'; };
     for (const d of list) {
       if (!d.size || d.shape === 'lighting' || /script$/.test(d.shape) || Parts.isLight(d.shape) || !inWorkspace(d.in)) continue;
       // CoreX works bigger than these two games
-      const small = { ...d, pos: d.pos.map(n => n / 2.3), size: d.size.map(n => n / 2.3) };
-      const m = Parts.make(small); scene.add(m);
+      const small = { ...d, pos: d.pos.map(n => n / unit), size: d.size.map(n => n / unit) };
+      const m = Parts.make(small); scene.add(m); m.updateMatrixWorld(true);
       const b = { m, w: small.size[0] / 2, h: small.size[1] / 2, d: small.size[2] / 2 };
       const kind = d.name.toLowerCase().replace(/[\s\d]+$/, '');
-      if (kind === 'lava') hazards.push(b);
-      else if (kind === 'spinner') spinners.push({ bar: b, speed: spinners.length % 2 ? -1.9 : 1.4 });
-      else if (kind !== 'decoration' && d.collide !== false) {
+      const scripted = !!(d.scripts && d.scripts.length);
+      const part = b.part = { m, b, kind, id: built.length + 1, scripts: d.scripts || [], collide: d.collide !== false, solid: true, falls: false, vy: 0 };
+      built.push(part); shape(part);
+      // a part without a script does what its name says
+      if (kind === 'lava') { if (!scripted) hazards.push(b); }
+      else if (kind === 'spinner') spinners.push({ bar: b, scripted, speed: turning++ % 2 ? -1.9 : 1.4 });
+      else if (kind !== 'decoration') {
         solids.push(b);
-        if (kind === 'mover') { const [speed, offset] = speeds[movers.length % 3]; movers.push({ b, speed, offset, x: m.position.x }); }
+        if (kind === 'mover') { const [speed, offset] = speeds[moving++ % 3]; if (!scripted) movers.push({ b, speed, offset, x: m.position.x }); }
         if (kind === 'finish') goal = b;
         if (kind === 'checkpoint' || d.shape === 'spawn') checks.push({ b, spawn: new THREE.Vector3(m.position.x, m.position.y + b.h, m.position.z) });
       }
     }
     if (!checks.length) checks.push({ b: null, spawn: new THREE.Vector3(0, 2, 0) });
+  }
+  // Touched, for scripts in the built-in games
+  function touches() {
+    const now_ = new Set();
+    for (const s of built) {
+      if (s.gone || s.kind === 'spinner' || !s.scripts.length) continue;
+      const b = s.b, at = b.m.position;
+      if (Math.abs(p.x - at.x) < HALF + b.w + .06 && Math.abs(p.z - at.z) < HALF + b.d + .06 && p.y < at.y + b.h + .06 && p.y + TALL > at.y - b.h - .06) now_.add(s);
+    }
+    for (const s of now_) if (!touching.has(s) && !dead) scripts.touch(s.id);
+    touching = now_;
   }
 
   function level() {
@@ -370,6 +389,7 @@ const Obby = (() => {
   function move(axis, amount) {
     p[axis] += amount;
     for (const b of solids) {
+      if (b.part && (b.part.gone || !b.part.collide)) continue;
       if (!overlaps(b)) continue;
       if (axis === 'y') {
         if (amount <= 0) { p.y = b.m.position.y + b.h; ground = b; } else p.y = b.m.position.y - b.h - TALL;
@@ -540,7 +560,7 @@ const Obby = (() => {
       m.b.m.position.x = x;
       if (ground === m.b) p.x += dx;
     }
-    for (const s of spinners) s.bar.m.rotation.y = clock * s.speed;
+    for (const s of spinners) if (!s.scripted) s.bar.m.rotation.y = clock * s.speed;
     if (won) return;
     time += STEP;
     if (dead) { dead -= STEP; if (dead <= 0) respawn(); return; }
@@ -564,8 +584,15 @@ const Obby = (() => {
       v.y = Math.max(v.y, -90);
       p.addScaledVector(v, STEP); collide();
     } else {
+      if (scripts) {
+        // ride along on a platform a script is moving
+        const on = ground && ground.m, was = on && on.position.clone();
+        scripts.frame(STEP); if (dead) return;
+        if (on) p.add(on.position.clone().sub(was));
+      }
       move('x', v.x * STEP); move('z', v.z * STEP);
       ground = null; move('y', v.y * STEP);
+      if (scripts) { touches(); if (dead) return; }
     }
 
     checks.forEach((c, i) => {
@@ -575,7 +602,7 @@ const Obby = (() => {
       if (p.y > bar.m.position.y + bar.h) return false;
       const a = bar.m.rotation.y, dx = p.x - bar.m.position.x, dz = p.z - bar.m.position.z;
       const along = dx * Math.cos(a) - dz * Math.sin(a), across = dx * Math.sin(a) + dz * Math.cos(a);
-      return Math.abs(along) < bar.w + HALF * .7 && Math.abs(across) < bar.d + HALF * .7;
+      return !(bar.part && bar.part.gone) && Math.abs(along) < bar.w + HALF * .7 && Math.abs(across) < bar.d + HALF * .7;
     });
     if (hit || p.y < (custom() ? floorY : checks[stage].spawn.y - 8)) die();
     else if (ground === goal) win();
@@ -821,13 +848,14 @@ const Obby = (() => {
     ({ HALF, TALL, SPEED, JUMP, GRAVITY, SCALE } = size); BIG = custom() ? 2.3 : 1;
     cam.far = custom() ? 1200 : 200;
     held = 0; hotbar();
+    source = level3 ? level3.parts : []; unit = 1; built = [];
     if (custom()) customLevel(); else if (remix) remixLevel(remix); else if (arena()) arenaLevel(); else level();
     model = Avatar.build({ ...look, gear: null }); model.scale.setScalar(SCALE); giveTools(model); model.rotation.y = Math.PI; scene.add(model);
     Light.mark(scene);
     p = new THREE.Vector3(); v = new THREE.Vector3();
     $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); tab('people'); showMenu(false); restart();
     model.rotation.y = Math.PI;
-    if (custom()) startScripts(); else { scripts = null; $('obbyLog').replaceChildren(); }
+    if (custom() || remix) startScripts(); else { scripts = null; $('obbyLog').replaceChildren(); }
     pitch = .4; dist = wanted = 11 * BIG; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;
   }

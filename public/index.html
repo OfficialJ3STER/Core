@@ -245,6 +245,19 @@ aside ul{display:flex;flex:5}aside li{flex:1}.other{flex:1}
 main{padding-bottom:76px}main.bleed{padding:0 0 60px}
 .hero{min-height:70vh}.playBig{width:140px}
 }
+/* home: greeting and friends on top, then the trending game */
+#homeFriends{background:#232527;color:#e9eaea;padding:18px clamp(14px,4vw,48px) 14px;--panel:#2c2e31;--fg:#e9eaea;--muted:#9aa0a4;--link:#4fd1c5}
+.hello img{width:84px;height:84px;border-radius:50%;background:#3a3d42;flex:none}
+.hello strong{font-size:clamp(20px,3vw,30px);min-width:0;overflow-wrap:anywhere}
+#featured{min-height:min(58vh,520px);margin:0 clamp(10px,3vw,36px);border-radius:18px;overflow:hidden;padding-bottom:30px}
+#featured+.sheet{margin-top:16px;border:0;border-radius:0;padding-top:6px}
+.more svg{display:block;width:30px;height:15px;margin:0 auto 3px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.friend{display:flex;flex-direction:column;align-items:center;gap:4px}.friend>button{width:100%;text-align:center}
+.friend>button span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.friend .join{width:auto;background:#2e9e45;color:#fff;font-weight:700;border-radius:5px;padding:2px 14px}
+button.pill:hover{border-color:var(--link);color:var(--link)}
+#peek h2{padding:14px 16px 0}#peek .list{max-height:60vh;overflow:auto;padding:8px 16px}#peek .btn{margin:0 16px 14px}
+#peek .list button,#peek .list div{display:flex;align-items:center;gap:10px;width:100%;padding:6px 0;text-align:left;border-bottom:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -280,16 +293,19 @@ main{padding-bottom:76px}main.bleed{padding:0 0 60px}
 <button id="otherBtn" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Other</span></button></div></aside>
 <main><div class="col">
 <div id="homeView">
-<section class="hero sky-obby" id="featured"><div class="heroText"><h1>Sky Obby</h1>
-<p class="tagline">Jump, climb and dodge your way to the gold pad!</p>
-<div class="heroBtns"><button class="playBig" id="featPlay" aria-label="Play Sky Obby">▷</button><button class="ghost" id="featDetails">Details</button></div></div></section>
+<div id="homeFriends">
+<div class="hello"><img id="helloImg" alt="Your avatar"><strong>Hello, <span class="uname"></span></strong></div><div class="head"><h2>My Friends (<span id="count">0</span>)</h2><button data-v="friends">See All ▸</button></div><div class="shelf friends" id="friendRow"></div></div>
+
+<section class="hero sky-obby" id="featured"><div class="heroText"><div class="chips"><span id="featLabel">Featured</span><span id="featCount"></span></div>
+<h1 id="featTitle">Sky Obby</h1>
+<p class="tagline" id="featTag">Jump, climb and dodge your way to the gold pad!</p>
+<div class="heroBtns"><button class="playBig" id="featPlay" aria-label="Play">▷</button><button class="ghost" id="featDetails">Details</button></div></div></section>
 <div class="sheet">
 <h1 id="discoverTitle" hidden>Discover</h1>
-<button class="more" id="homeMore"><span>⌄</span>Go down to see more</button>
+<button class="more" id="homeMore"><svg viewBox="0 0 24 12" aria-hidden="true"><path d="m2 2 10 8 10-8"/></svg>Go down to see more</button>
 <div id="findPlayer"></div>
 <div class="head"><h2>Games</h2></div><div class="shelf box" id="gameShelf"><button class="card game" id="openObby"><i></i><b>Sky Obby</b><span>Multiplayer obby</span></button><button class="card game sword" id="openSword"><i></i><b>Sword Arena</b><span>Multiplayer sword fighting</span></button><div id="madeGames" style="display:contents"></div></div>
 <p class="empty" id="noGames" hidden>No games match that search.</p>
-<div id="homeFriends"><div class="head"><h2>My Friends (<span id="count">0</span>)</h2><button data-v="friends">See All ▸</button></div><div class="shelf friends" id="friendRow"></div></div>
 </div></div>
 <div id="gameView" hidden>
 <section class="hero" id="gamePage"><div class="heroText">
@@ -304,7 +320,7 @@ main{padding-bottom:76px}main.bleed{padding:0 0 60px}
 </div></section>
 <div class="sheet" id="gameSheet">
 <div class="sheetTabs" role="tablist"><button data-tab="about" aria-pressed="true">About</button><button data-tab="store" aria-pressed="false">Store</button><button data-tab="servers" aria-pressed="false">Servers</button></div>
-<button class="more" id="gameMore"><span>⌄</span>Go down to see more</button>
+<button class="more" id="gameMore"><svg viewBox="0 0 24 12" aria-hidden="true"><path d="m2 2 10 8 10-8"/></svg>Go down to see more</button>
 <div class="pane" id="tab-about"><p id="gameAbout"></p></div>
 <div class="pane" id="tab-store" hidden><p>This game doesn't sell anything of its own yet.</p><button class="btn" data-v="shop">Open the avatar shop</button></div>
 <div class="pane" id="tab-servers" hidden><div class="row"><strong>Public server<small id="serverCount"></small></strong><button class="btn" id="joinServer">Join</button></div></div>
@@ -368,6 +384,7 @@ main{padding-bottom:76px}main.bleed{padding:0 0 60px}
 </div></main>
 </div>
 </div>
+<dialog id="peek" aria-labelledby="peekTitle"><h2 id="peekTitle"></h2><div class="list" id="peekList"></div><button class="btn alt" id="peekClose">Close</button></dialog>
 <div id="obby" hidden>
 <canvas id="obbyCanvas" aria-label="Sky Obby game"></canvas>
 <div class="hud"><button id="obbyMenuButton" aria-label="Menu" title="Menu"><img src="icon.svg" alt=""></button><span id="obbyInfo"></span></div>
@@ -425,6 +442,7 @@ function list(title,names,buttons,empty){
     const s2=data.status&&data.status[n];
     if(s2){who.prepend(dot(s2));who.append(el('small','',STATUS[s2]))}
     row.append(avatar(n),who);
+    const at=data.friends.includes(n)&&(data.playing||{})[n];if(at){const j=el('button','btn','Join');j.onclick=()=>joinGame(at);row.append(j)}
     for(const [label,method,cls] of buttons){const b=el('button','btn '+cls,label);b.onclick=()=>act(n,method);row.append(b)}
     s.append(row);
   }
@@ -441,7 +459,8 @@ function render(){
   document.querySelectorAll('aside [data-v]').forEach(a=>a.dataset.v===view?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
   $('count').textContent=data.friends.length;
   $('badge').textContent=data.incoming.length;$('badge').hidden=!data.incoming.length;$('otherBtn').classList.toggle('alert',!!data.incoming.length);
-  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('button','friend');d.onclick=()=>openProfile(n);const name=el('span','',n);name.prepend(dot((data.status||{})[n]||'offline'));if(isVerified(n))name.append(check());d.append(avatar(n),name);return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
+  $('friendRow').replaceChildren(...(data.friends.length?data.friends.map(n=>{const d=el('div','friend'),b=el('button');b.onclick=()=>openProfile(n);const name=el('span','',n);name.prepend(dot((data.status||{})[n]||'offline'));if(isVerified(n))name.append(check());b.append(avatar(n),name);d.append(b);
+    const game=(data.playing||{})[n];if(game){const j=el('button','join','Join');j.onclick=()=>joinGame(game);d.append(j)}return d}):[el('p','empty',"You have no friends yet. Add someone from the Friends page.")]));
   $('lists').replaceChildren(
     list("Friend requests",data.incoming,[["Accept","POST",""],["Decline","DELETE","alt"]],"No new requests."),
     list("My friends",data.friends,[["Remove","DELETE","alt"]],"You have no friends yet."),
@@ -488,10 +507,14 @@ async function openProfile(name){
     if(p.relation==='none'&&!p.canAdd)button('Not taking requests','alt',()=>{}).disabled=true;
     if(p.relation==='outgoing')button('Cancel request','alt',friend('DELETE'));
     if(p.relation==='incoming'){button('Accept request','',friend('POST'));button('Decline','alt',friend('DELETE'))}
+    if(p.playing)button('Join game','',()=>joinGame(p.playing));
     if(p.relation==='friend'){const b=button('Unfriend','alt',()=>{if(b.textContent==='Unfriend'){b.textContent='Click again to unfriend';return}friend('DELETE')()})}
-    const pill=(n,label)=>{const s=el('span','pill'),b=el('b','',String(n));s.append(b,' '+label);return s};
-    $('pStats').append(pill(p.friends,p.friends===1?'Friend':'Friends'),pill(p.items,p.items===1?'Item':'Items'),pill(p.games.length,p.games.length===1?'Game':'Games'),
-      el('span','pill','Joined '+new Date(p.joined).toLocaleDateString(undefined,{month:'long',year:'numeric'})));
+    const pill=(n,label,run)=>{const s=el('button','pill'),b=el('b','',String(n));s.append(b,' '+label);s.onclick=run;return s};
+    const joined=el('button','pill','Joined '+new Date(p.joined).toLocaleDateString(undefined,{month:'long',year:'numeric'}));
+    joined.onclick=()=>peek('Joined',[el('div','',`${p.username} joined Core on ${new Date(p.joined).toLocaleDateString(undefined,{dateStyle:'long'})}.`)]);
+    $('pStats').append(pill(p.friends,p.friends===1?'Friend':'Friends',()=>peekProfile(p.username,'friends')),
+      pill(p.items,p.items===1?'Item':'Items',()=>peekProfile(p.username,'items')),
+      pill(p.games.length,p.games.length===1?'Game':'Games',()=>$('pGames').scrollIntoView({behavior:'smooth',block:'center'})),joined);
     const total=p.wearing.reduce((n,i)=>n+i.price,0);
     $('pValue').textContent=`Currently wearing · Total value ◆ ${total.toLocaleString()}`;
     $('pWearing').replaceChildren(...(p.wearing.length?p.wearing.map(it=>{
@@ -507,6 +530,34 @@ async function openProfile(name){
     $('bio').value=p.bio||'';$('bioForm').hidden=p.relation!=='self';$('pBody').hidden=false;
   }catch(e){$('status').textContent=e.message}
 }
+function peek(title,rows){
+  $('peekTitle').textContent=title;$('peekList').replaceChildren(...rows);
+  if(!$('peek').open)$('peek').showModal();
+}
+$('peekClose').onclick=()=>$('peek').close();
+async function peekProfile(name,kind){
+  try{
+    const d=await api('/api/users/'+encodeURIComponent(name)+'/list');
+    const rows=kind==='friends'?d.friends.map(n=>{const b=el('button','',n);b.onclick=()=>{$('peek').close();openProfile(n)};return b})
+      :d.items.map(it=>{const r=el('div'),img=el('img','pic');img.alt='';img.src=Avatar.picture({[it.slot]:it.id},shot(it.slot));r.append(img,el('span','',it.name+(it.serial?` #${it.serial}`:'')));return r});
+    peek(`${name}'s ${kind}`,rows.length?rows:[el('p','empty',`No ${kind} yet.`)]);
+  }catch(e){$('status').textContent=e.message}
+}
+// go to the game a friend is in and press Play
+async function joinGame(id){
+  $('peek').close();
+  location.hash='#/games/'+id;await loadGames();
+  if(gameId===id&&view==='game')$('playObby').click();
+}
+// the game with the most players right now goes on the home page
+let featured='sky-obby';
+function feature(online){
+  const best=Object.keys(GAMES).reduce((a,b)=>(online[b]||0)>(online[a]||0)?b:a,'sky-obby'),n=online[best]||0,g=GAMES[best];
+  featured=best;$('featured').className='hero '+best;$('featTitle').textContent=g.title;
+  $('featTag').textContent=g.tagline||'A game made by a Core player.';
+  $('featLabel').textContent=n?'Trending now':'Featured';$('featCount').textContent=n?`${n} playing`:'';
+}
+setInterval(async()=>{if(user&&view==='home'&&!document.hidden&&!$('app').hidden)try{feature((await api('/api/games')).online)}catch(e){}},10000);
 $('seeProfile').onclick=()=>{const n=$('addName').value.trim();if(n)openProfile(n);else $('addName').focus()};
 async function loadReports(){
   const {reports}=await api('/api/admin/reports');
@@ -668,7 +719,7 @@ function applyMe(d){
   document.querySelectorAll('.uname').forEach(e=>e.textContent=user);
   document.querySelectorAll('.uname').forEach(e=>{if(d.verified)e.append(check())});
   document.querySelectorAll('.uname').forEach(e=>{if(d.admin)e.append(adminIcon())});
-  $('me').src=Avatar.picture(d.look);draft=Avatar.full({...d.look,...d.wear,hat:d.hat});showLook();$('me').src=Avatar.picture(draft);
+  $('me').src=Avatar.picture(d.look);draft=Avatar.full({...d.look,...d.wear,hat:d.hat});showLook();$('me').src=$('helloImg').src=Avatar.picture(draft);
   $('corium').textContent=d.corium.toLocaleString();if(view==="shop")loadShop();if(view==="avatar")loadWardrobe();$('newName').value=user;$('allow').checked=d.allowRequests;
 }
 async function save(url,method,body,done){
@@ -712,7 +763,7 @@ const GAMES={
 let gameId='sky-obby';
 async function loadGames(){
   try{
-    const {games,official={}}=await api('/api/games');
+    const {games,official={},online={}}=await api('/api/games');
     for(const [id,by] of Object.entries(official)){
       const g=GAMES[id];if(!g)continue;
       g.base=g.base||g.about;g.about=`${g.base} Made by ${by}.`;
@@ -723,7 +774,7 @@ async function loadGames(){
       GAMES[g.id]={title:g.name,about:`Made by ${g.by} in CoreX.`};
       const b=el('button','card game made');b.append(el('i'),el('b','',g.name),el('span','',`By ${g.by}`));
       b.onclick=()=>{location.hash='#/games/'+g.id};return b}));
-    search();route();
+    feature(online);search();route();
   }catch(e){$('status').textContent=e.message}
 }
 $('takeDown').onclick=async()=>{if(await save(`/api/projects/${gameId.slice(1)}/publish`,'DELETE',undefined,"Game unpublished.")){location.hash='';loadGames()}};
@@ -770,8 +821,8 @@ const down=id=>$(id).scrollIntoView({behavior:'smooth'});
 $('details').onclick=$('gameMore').onclick=()=>down('gameSheet');
 $('homeMore').onclick=()=>down('gameShelf');
 $('joinServer').onclick=()=>$('playObby').click();
-$('featDetails').onclick=()=>{location.hash='#/games/sky-obby'};
-$('featPlay').onclick=()=>{location.hash='#/games/sky-obby';setTimeout(()=>$('playObby').click(),50)};
+$('featDetails').onclick=()=>{location.hash='#/games/'+featured};
+$('featPlay').onclick=()=>joinGame(featured);
 $('otherBtn').onclick=()=>{$('otherMenu').hidden=!$('otherMenu').hidden;$('otherBtn').setAttribute('aria-expanded',!$('otherMenu').hidden)};
 addEventListener('click',e=>{if(!e.target.closest('.other'))$('otherMenu').hidden=true});
 $('openObby').onclick=()=>{location.hash='#/games/sky-obby'};

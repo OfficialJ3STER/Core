@@ -7,7 +7,7 @@ let tab = 'new', picked = 'baseplate';
 async function api(url, method, body) {
   const r = await fetch(url, { method: method || 'GET', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) });
   const d = await r.json().catch(() => ({}));
-  if (r.status === 401 && url !== '/api/login') screen('login');
+  if (r.status === 401 && url !== '/api/login' && url !== '/api/quick-login') screen('login');
   if (!r.ok) throw new Error(d.error || 'Something went wrong. Try again.');
   return d;
 }
@@ -334,8 +334,25 @@ $('back').onclick = () => {
 };
 $('focus').onclick = () => Editor.focus();
 $('reset').onclick = () => Editor.home();
-$('logout').onclick = async () => { try { await api('/api/logout', 'POST'); screen('login'); } catch (e) { $('homeErr').textContent = e.message; } };
-function signedIn(d) { $('who').textContent = d.username; tab = 'new'; showHome(); }
+$('logout').onclick = async () => { try { await api('/api/logout', 'POST'); hideCode(); screen('login'); } catch (e) { $('homeErr').textContent = e.message; } };
+function signedIn(d) { $('who').textContent = d.username; hideCode(); tab = 'new'; showHome(); }
+let codeTimer;
+function hideCode() { clearTimeout(codeTimer); $('codeOut').textContent = $('codeNote').textContent = ''; }
+$('codeShow').onclick = async () => {
+  try {
+    const { code, seconds } = await api('/api/quick-code', 'POST', {});
+    hideCode();
+    $('codeOut').textContent = code.slice(0, 4) + ' ' + code.slice(4);
+    $('codeNote').textContent = 'Works once, for 5 minutes. Never share it.';
+    codeTimer = setTimeout(hideCode, seconds * 1000);
+  } catch (e) { $('homeErr').textContent = e.message; }
+};
+$('quickGo').onclick = async () => {
+  $('loginErr').textContent = '';
+  try { const d = await api('/api/quick-login', 'POST', { code: $('quickCode').value }); $('loginForm').reset(); signedIn(d); }
+  catch (x) { $('loginErr').textContent = x.message; }
+};
+$('quickCode').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('quickGo').click(); } };
 $('loginForm').onsubmit = async e => {
   e.preventDefault(); $('loginErr').textContent = '';
   try { const d = await api('/api/login', 'POST', { username: $('u').value.trim(), password: $('p').value }); $('loginForm').reset(); signedIn(d); }

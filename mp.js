@@ -107,8 +107,10 @@ module.exports = (server, currentUser, isPublished) => {
 
   const playing = userId => [...rooms.values()].some(room => room.has(userId));
 
+  const gameOf = userId => { const found = [...rooms].find(([, room]) => room.has(userId)); return found ? found[0] : null; };
+
   // end a game that was unpublished
   const close = game => { const room = rooms.get(game); if (room) room.forEach(p => p.ws.close(4003, 'closed')); };
 
-  return { close, kick, playing, online: () => Object.fromEntries([...rooms].map(([g, r]) => [g, r.size])) };
+  return { close, kick, playing, gameOf, online: () => Object.fromEntries([...rooms].map(([g, r]) => [g, r.size])) };
 };
