@@ -250,11 +250,58 @@ const Editor = (() => {
     show(); outline(); attach(); drawGui();
     api.onApplied(moved); api.onChange();
   }
+  // teammates: a ball where each one is flying, an arrow where they're looking, their name on top
+  const friends = new Map();
+  const COLOURS = [0xffb020, 0x4dd4ff, 0xff6fa5, 0x7ee06a, 0xc59cff, 0xff7a4d, 0xffe14d, 0x6f8cff];
+  function makeFriend(name) {
+    const colour = COLOURS[[...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 0) % COLOURS.length];
+    const holder = new THREE.Group(), body = new THREE.Group();
+    const paint = new THREE.MeshBasicMaterial({ color: colour }), dark = new THREE.MeshBasicMaterial({ color: 0x17181b });
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(.8, 24, 16), paint);
+    // the arrow points forward, the way a camera looks (-Z)
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.14, .14, 1.4, 10), paint);
+    shaft.rotation.x = -Math.PI / 2; shaft.position.z = -1.4;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(.4, .8, 14), paint);
+    tip.rotation.x = -Math.PI / 2; tip.position.z = -2.4;
+    body.add(ball, shaft, tip);
+    for (const side of [-.3, .3]) { const eye = new THREE.Mesh(new THREE.SphereGeometry(.13, 8, 8), dark); eye.position.set(side, .25, -.72); body.add(eye); }
+    const pen = document.createElement('canvas'); pen.width = 512; pen.height = 96;
+    const g = pen.getContext('2d');
+    g.font = 'bold 48px Segoe UI, Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const wide = Math.min(504, g.measureText(name).width + 40);
+    g.fillStyle = 'rgba(0,0,0,.65)'; g.fillRect((512 - wide) / 2, 14, wide, 68);
+    g.fillStyle = '#fff'; g.fillText(name, 256, 50, wide - 24);
+    // the same size on screen however far away they are
+    const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(pen), sizeAttenuation: false, depthTest: false }));
+    label.scale.set(.24, .045, 1); label.center.set(.5, -.6); label.position.y = 1; label.renderOrder = 10;
+    holder.add(body, label);
+    return { holder, body, to: new THREE.Vector3(), turn: new THREE.Quaternion() };
+  }
+  function dropFriend(f, name) {
+    scene.remove(f.holder);
+    f.holder.traverse(o => { if (o.geometry && o.type !== 'Sprite') o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+    friends.delete(name);
+  }
+  function fly(dt) {
+    const here = new Set();
+    others.forEach(p => {
+      if (!p.cam) return;
+      here.add(p.name);
+      let f = friends.get(p.name);
+      const [x, y, z, turned, tilted] = p.cam;
+      if (!f) { f = makeFriend(p.name); friends.set(p.name, f); scene.add(f.holder); f.holder.position.set(x, y, z); f.body.rotation.set(tilted, turned, 0, 'YXZ'); }
+      f.to.set(x, y, z); f.turn.setFromEuler(new THREE.Euler(tilted, turned, 0, 'YXZ'));
+      // glide between updates
+      const step = 1 - Math.exp(-12 * dt);
+      f.holder.position.lerp(f.to, step); f.body.quaternion.slerp(f.turn, step);
+    });
+    friends.forEach((f, name) => { if (!here.has(name)) dropFriend(f, name); });
+  }
   // coloured boxes around what teammates have selected
   const marks = new Map();
   function mark() {
     if (!scene) return;
-    const wanted = new Set(others), live = new Set();
+    const wanted = new Set(others.flatMap(p => p.sel)), live = new Set();
     parts.forEach(m => {
       if (!wanted.has(m.userData.key) || !m.visible) return;
       let box = marks.get(m);
@@ -444,7 +491,7 @@ const Editor = (() => {
     if (!w || !h) return;
     const size = renderer.getSize(new THREE.Vector2());
     if (size.x !== w || size.y !== h) { renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
-    mark();
+    mark(); fly(dt);
     sun.follow(new THREE.Vector3(0, 0, -20).applyQuaternion(cam.quaternion).add(cam.position));
     renderer.render(scene, cam);
   }
@@ -585,6 +632,7 @@ const Editor = (() => {
     busy: () => holding,
     selectedKeys: () => sel.map(m => m.userData.key),
     others(list) { others = list; },
+    camera: () => cam ? [...round(cam.position.toArray()), ...round([yaw, pitch])] : null,
     onSave() {}, onOpen() {}, onReload() {}, onNotice() {},
     add, addScript, duplicate, remove, undo, change, setMode, setSnap, focus, home, commit, tree, selectAll,
     mode: () => mode,
@@ -612,6 +660,7 @@ const Editor = (() => {
       if (!frame) return;
       cancelAnimationFrame(frame); frame = 0; keys = {}; holding = false; others = []; marks.clear();
       gizmo.detach(); scene.remove(gizmo);
+      friends.forEach(dropFriend);
       scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     }
   };

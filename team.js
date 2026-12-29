@@ -91,7 +91,7 @@ module.exports = ({ app, pool, signedIn, cleanParts, projectId, findUser }) => {
   app.post('/api/projects/:id/sync', signedIn(async (req, res, me) => {
     const id = projectId(req), can = await access(id, me.id);
     if (!can) return res.status(404).json({ error: "You're no longer on this project." });
-    const { epoch, rev, client, ops, sel } = req.body || {};
+    const { epoch, rev, client, ops, sel, cam } = req.body || {};
     if (!KEY.test(client) || !Array.isArray(ops) || ops.length > 1100 || !ops.every(o => o && KEY.test(o.key))) return res.status(400).json({ error: 'Bad request.' });
     if (!rooms.has(id)) {
       const list = await load(id);
@@ -123,9 +123,11 @@ module.exports = ({ app, pool, signedIn, cleanParts, projectId, findUser }) => {
       return out;
     });
     const now = Date.now();
-    room.here.set(me.id, { name: me.username, at: now, sel: Array.isArray(sel) ? sel.filter(k => KEY.test(k)).slice(0, 100) : [] });
+    room.here.set(me.id, { name: me.username, at: now, sel: Array.isArray(sel) ? sel.filter(k => KEY.test(k)).slice(0, 100) : [],
+      // where their camera is and which way it looks, so teammates can see them
+      cam: Array.isArray(cam) && cam.length === 5 && cam.every(n => Number.isFinite(n) && Math.abs(n) < 100000) ? cam : null });
     room.here.forEach((p, user) => { if (now - p.at > 8000) room.here.delete(user); });
-    answer.here = [...room.here].filter(([user]) => user !== me.id).map(([, p]) => ({ name: p.name, sel: p.sel }));
+    answer.here = [...room.here].filter(([user]) => user !== me.id).map(([, p]) => ({ name: p.name, sel: p.sel, cam: p.cam }));
     res.json(answer);
   }));
 

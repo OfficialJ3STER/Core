@@ -1,7 +1,7 @@
 // Team Create: keeps this copy of the project in step with everyone else's.
 const Team = (() => {
   const client = Math.random().toString(36).slice(2, 12);
-  let id = 0, synced = null, epoch = '', rev = 0, timer = 0, running = null, failed = false;
+  let id = 0, synced = null, epoch = '', rev = 0, timer = 0, running = null, failed = false, company = false;
   const byKey = list => new Map(list.map(d => [d.key, JSON.stringify(d)]));
 
   function start(project) {
@@ -11,7 +11,7 @@ const Team = (() => {
     now();
   }
   function stop() {
-    clearTimeout(timer); id = 0; running = null;
+    clearTimeout(timer); id = 0; running = null; company = false;
     Editor.others([]); $('here').textContent = ''; $('save').textContent = 'Save';
   }
   // send what changed here, take what changed elsewhere
@@ -22,7 +22,8 @@ const Team = (() => {
     const job = running = step(id).finally(() => {
       if (running !== job) return;
       running = null;
-      if (id) timer = setTimeout(now, 1200);
+      // check more often with company, so they move smoothly
+      if (id) timer = setTimeout(now, company ? 250 : 1200);
     });
     return job;
   }
@@ -36,7 +37,7 @@ const Team = (() => {
     let got;
     try {
       const r = await fetch(`/api/projects/${project}/sync`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ epoch, rev, client, ops, sel: Editor.selectedKeys() }) });
+        body: JSON.stringify({ epoch, rev, client, ops, sel: Editor.selectedKeys(), cam: Editor.camera() }) });
       got = await r.json().catch(() => ({}));
       if (project !== id) return false;
       if (r.status === 404 || r.status === 401) {
@@ -62,7 +63,8 @@ const Team = (() => {
     const after = byKey(Editor.parts());
     changes.forEach(c => { if (after.has(c.key)) synced.set(c.key, after.get(c.key)); else synced.delete(c.key); });
     epoch = got.epoch; rev = got.rev;
-    Editor.others(got.here.flatMap(p => p.sel));
+    Editor.others(got.here);
+    company = got.here.length > 0;
     $('here').textContent = got.here.length ? 'Also here: ' + got.here.map(p => p.name).join(', ') : '';
     // anything not sent yet still counts as unsaved
     const same = synced.size === after.size && [...after].every(([key, value]) => synced.get(key) === value);
