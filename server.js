@@ -7,6 +7,10 @@ const { Pool } = require('pg');
 const multiplayer = require('./mp');
 const ITEMS = require('./items');
 const OFFICIAL = require('./official');
+const clean = require('./chat');
+const GENRES = ['All genres','Adventure','Obby','Fighting','Roleplay','Simulator','Tycoon','Racing','Shooter','Horror','Puzzle','Hangout','Building','Sports'];
+// a small picture stored as text
+const picture = (data, most) => typeof data === 'string' && data.length <= most && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(data);
 let mp;
 
 if (!process.env.DATABASE_URL) { console.error('Set DATABASE_URL to your Neon connection string.'); process.exit(1); }
@@ -137,10 +141,18 @@ const published = async id => (await pool.query(
 const publishedId = game => Number((/^p([1-9][0-9]{0,8})$/.exec(game) || [])[1]) || 0;
 app.get('/api/games', wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT 'p'||p.id AS id, p.name, u.username AS by FROM projects p JOIN users u ON u.id=p.user_id
+    `SELECT 'p'||p.id AS id, p.name, u.username AS by, p.description, p.genre, md5(p.thumbnail) AS thumb FROM projects p JOIN users u ON u.id=p.user_id
      WHERE p.published IS NOT NULL AND p.official IS NULL AND NOT u.banned ORDER BY p.published_at DESC LIMIT 60`);
-  const made = await pool.query('SELECT p.official, u.username FROM projects p JOIN users u ON u.id=p.user_id WHERE p.official IS NOT NULL');
-  res.json({ online: mp.online(), games: rows, official: Object.fromEntries(made.rows.map(r => [r.official, r.username])) });
+  const made = await pool.query('SELECT p.official, u.username, p.description, p.genre, md5(p.thumbnail) AS thumb FROM projects p JOIN users u ON u.id=p.user_id WHERE p.official IS NOT NULL');
+  res.json({ online: mp.online(), games: rows, official: Object.fromEntries(made.rows.map(r => [r.official, r.username])),
+    pages: Object.fromEntries(made.rows.map(r => [r.official, { description: r.description, genre: r.genre, thumb: r.thumb }])) });
+}));
+app.get('/api/thumb/:game', wrap(async (req, res) => {
+  const game = req.params.game, id = publishedId(game);
+  const r = await pool.query(`SELECT p.thumbnail FROM projects p JOIN users u ON u.id=p.user_id WHERE NOT u.banned AND (p.official=$1 OR (p.id=$2 AND p.published IS NOT NULL AND p.official IS NULL))`, [game, id]);
+  const match = r.rowCount && /^data:(image\/\w+);base64,(.+)$/.exec(r.rows[0].thumbnail || '');
+  if (!match) return res.status(404).end();
+  res.set('Cache-Control', 'public, max-age=86400').set('X-Content-Type-Options', 'nosniff').type(match[1]).send(Buffer.from(match[2], 'base64'));
 }));
 app.get('/api/games/:game', wrap(async (req, res) => {
   // a built-in game: parts is null until the official account publishes its own version
@@ -419,7 +431,9 @@ function cleanParts(list) {
   const num = (n, min, top) => Number.isFinite(n) && n >= min && n <= top;
   const vec = (v, min, top) => Array.isArray(v) && v.length === 3 && v.every(n => num(n, min, top));
   const named = p => p && typeof p.name === 'string' && p.name.length >= 1 && p.name.length <= 40;
-  let scripts = 0, lights = 0, parts = 0;
+  let scripts = 0, lights = 0, parts = 0, pictures = 0;
+  const FACES = ['front', 'back', 'left', 'right', 'top', 'bottom'];
+  const decal = d => d && FACES.includes(d.face) && picture(d.image, 90000) && (pictures += d.image.length) <= 1000000;
   const script = s => named(s) && SCRIPTS.includes(s.type) && typeof s.source === 'string' && s.source.length <= 20000 && ++scripts <= 60;
   const out = [];
   for (const p of list) {
@@ -440,6 +454,12 @@ function cleanParts(list) {
       out.push({ name: p.name, shape: p.shape, source: p.source, ...(place && p.in !== 'server' && { in: p.in }) });
       continue;
     }
+    if (p.shape === 'camera') { // how the camera works in this game
+      if (!num(p.fov, 30, 110) || !num(p.minZoom, 0, 200) || !num(p.maxZoom, 0, 200) || !['classic', 'first'].includes(p.mode)) return null;
+      out.push({ name: 'Camera', shape: 'camera', fov: p.fov, minZoom: p.minZoom, maxZoom: p.maxZoom, mode: p.mode });
+      continue;
+    }
+    if (p.decals !== undefined && !(Array.isArray(p.decals) && p.decals.length <= 6 && p.decals.every(decal))) return null;
     if (!SHAPES.includes(p.shape) || !/^#[0-9a-f]{6}$/i.test(p.color) || !vec(p.pos, -2000, 2000) || !vec(p.size, .1, 1024) || !vec(p.rot, -360, 360)) return null;
     if (p.mat !== undefined && !(p.shape === 'lighting' ? ['day', 'night'] : MATERIALS).includes(p.mat)) return null;
     const light = isLight(p);
@@ -450,12 +470,13 @@ function cleanParts(list) {
     out.push({ name: p.name, shape: p.shape, color: p.color, pos: p.pos, size: p.size, rot: p.rot, grid: p.grid === true, ...(/^p[a-z0-9]{1,10}$/.test(p.id) && { id: p.id }), ...(place && p.in !== 'workspace' && { in: p.in }), ...(p.collide === false && { collide: false }), ...(p.transparency && { transparency: p.transparency }), ...(p.reflectance && { reflectance: p.reflectance }),
       ...(p.castShadow === false && { castShadow: false }), ...(p.canTouch === false && { canTouch: false }), ...(p.anchored === false && { anchored: false }),
       ...(p.mat && { mat: p.mat }), ...(light && { brightness: p.brightness, range: p.range, angle: p.angle }),
+      ...(p.decals && p.decals.length && { decals: p.decals.map(d => ({ face: d.face, image: d.image })) }),
       ...(p.scripts && p.scripts.length && { scripts: p.scripts.map(s => ({ name: s.name, type: s.type, source: s.source })) }) });
   }
   return out;
 }
 app.get('/api/projects/:id', signedIn(async (req, res, me) => {
-  const r = await pool.query('SELECT id,name,template,parts,published IS NOT NULL AS published FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
+  const r = await pool.query('SELECT id,name,template,parts,description,genre,thumbnail,published IS NOT NULL AS published FROM projects WHERE id=$1 AND user_id=$2', [projectId(req), me.id]);
   if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
   res.json(r.rows[0]);
 }));
@@ -471,6 +492,17 @@ app.put('/api/projects/:id', signedIn(async (req, res, me) => {
   const r = await pool.query('UPDATE projects SET parts=$3, updated_at=now() WHERE id=$1 AND user_id=$2', [projectId(req), me.id, JSON.stringify(parts)]);
   if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
   res.json({});
+}));
+// The game's page on Core: description, genre and picture
+app.put('/api/projects/:id/page', signedIn(async (req, res, me) => {
+  const { description, genre, thumbnail } = req.body || {};
+  if (typeof description !== 'string' || description.length > 200) return res.status(400).json({ error: 'Keep the description to 200 characters.' });
+  if (!GENRES.includes(genre)) return res.status(400).json({ error: 'Pick a genre.' });
+  if (thumbnail !== undefined && thumbnail !== null && !picture(thumbnail, 300000)) return res.status(400).json({ error: "That picture couldn't be used." });
+  const r = await pool.query('UPDATE projects SET description=$3, genre=$4, thumbnail=CASE WHEN $5 THEN $6 ELSE thumbnail END WHERE id=$1 AND user_id=$2',
+    [projectId(req), me.id, clean(description), genre, thumbnail !== undefined, thumbnail || null]);
+  if (!r.rowCount) return res.status(404).json({ error: 'Project not found.' });
+  res.json({ description: clean(description) });
 }));
 // Publishing puts a copy on Core. Saving later doesn't change it until you publish again.
 app.post('/api/projects/:id/publish', signedIn(async (req, res, me) => {

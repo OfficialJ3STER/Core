@@ -33,6 +33,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{border-bottom:1px so
 <p>Every game needs a <b>SpawnPoint</b>. Players who fall far below the map start again there.</p>
 
 <h2 id="controls">Controls in the editor</h2>
+<p>In a game, scroll all the way in for first person, and scroll out to leave it.</p>
 <table>
 <tr><td>Move the camera</td><td>W A S D, Q and E for down and up. Hold Shift to go faster.</td></tr>
 <tr><td>Look around</td><td>Drag with the right mouse button</td></tr>
@@ -52,6 +53,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{border-bottom:1px so
 <tr><td>ServerScriptService</td><td>Scripts that aren't inside a part</td></tr>
 <tr><td>StarterGui</td><td>Frames, labels and buttons on the player's screen</td></tr>
 <tr><td>StarterPack</td><td>Tools every player gets</td></tr>
+<tr><td>Camera</td><td>CameraMode (<code>first</code> locks first person), FieldOfView, MinZoom, MaxZoom</td></tr>
 </table>
 <p>Drag things in the Explorer to move them into folders, parts or places. Double-click a script to edit it. The <b>Toolbox</b> lets you upload what you've selected and insert what others uploaded.</p>
 <table>
@@ -65,6 +67,10 @@ table{width:100%;border-collapse:collapse;font-size:14px}td{border-bottom:1px so
 <tr><td>Position, Size, Rotation</td><td>X, Y and Z. Y is up.</td></tr>
 </table>
 
+<h3>Decals</h3>
+<p>Select a part, pick a <b>Decal face</b> and press <b>Add decal</b> to stick a picture on it. Decals look best on blocks.</p>
+<h3>Your game's page</h3>
+<p>Open <b>Project settings</b> to set the genre, description and thumbnail players see on Core.</p>
 <h2 id="tools">Tools</h2>
 <p>Press <b>+</b> on StarterPack and choose <b>Tool</b>. It comes with a Handle, a Blade and a LocalScript. The part named <b>Handle</b> is what the player holds, and the other parts keep their places around it. In the game, press 1 to 9 to hold a tool and click to use it.</p>
 <p class="note">Custom tools can't damage other players yet.</p>
@@ -204,7 +210,8 @@ print(module.greet("player"))</code></pre>
 <tr><td>Lights</td><td><code>Brightness Range Enabled</code></td></tr>
 <tr><td>Methods</td><td><code>Destroy() Clone() IsA(class) SetAttribute(name, value) GetAttribute(name)</code></td></tr>
 <tr><td>Events</td><td><code>Touched</code></td></tr>
-<tr><td>Make one</td><td><code>Instance.new("Part")</code>, up to 300</td></tr>
+<tr><td>Make one</td><td><code>Instance.new("Part")</code>, up to 300. Also <code>WedgePart</code> and <code>SpawnLocation</code> (looks only).</td></tr>
+<tr><td>Shape</td><td><code>part.Shape = Enum.PartType.Ball</code>, <code>Block</code>, <code>Cylinder</code> or <code>Wedge</code></td></tr>
 </table>
 <h3>The player</h3>
 <table>
@@ -212,6 +219,18 @@ print(module.greet("player"))</code></pre>
 <tr><td>HumanoidRootPart</td><td><code>Position</code> (set it to teleport)</td></tr>
 <tr><td>Players</td><td><code>PlayerAdded GetPlayers() GetPlayerFromCharacter(model)</code></td></tr>
 <tr><td>World</td><td><code>workspace.Gravity</code></td></tr>
+<tr><td>Camera</td><td><code>workspace.CurrentCamera</code>: <code>FieldOfView MinZoomDistance MaxZoomDistance CameraMode</code> (<code>Enum.CameraMode.LockFirstPerson</code> or <code>Classic</code>)</td></tr>
+</table>
+<h3>Other objects</h3>
+<table>
+<tr><td><code>PointLight SpotLight</code></td><td>Set <code>Parent</code> to a part. <code>Brightness Range Color Enabled</code></td></tr>
+<tr><td><code>Fire Smoke Sparkles</code></td><td>Set <code>Parent</code> to a part. <code>Enabled</code></td></tr>
+<tr><td><code>Explosion</code></td><td>Set <code>Position</code> and <code>BlastRadius</code>, then <code>Parent = workspace</code></td></tr>
+<tr><td><code>Sound</code></td><td><code>SoundId</code> is jump, die, swing, checkpoint or win. <code>Play()</code></td></tr>
+<tr><td><code>Folder Model Configuration</code></td><td>Hold other objects</td></tr>
+<tr><td><code>IntValue NumberValue StringValue BoolValue ObjectValue Vector3Value Color3Value</code></td><td><code>Value Changed</code></td></tr>
+<tr><td><code>BindableEvent RemoteEvent</code></td><td>Send messages between scripts on the same player's device. <code>Fire Event FireServer OnServerEvent FireClient OnClientEvent</code></td></tr>
+<tr><td>Any other name</td><td>The object is made and holds properties and children, but does nothing in the game.</td></tr>
 </table>
 <h3>Screen objects</h3>
 <table>

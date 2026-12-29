@@ -69,6 +69,10 @@ const Obby = (() => {
         if (key === 'Name') return [me];
         if (key === 'Position') return [p.x * unit, (p.y + TALL / 2) * unit, p.z * unit];
         if (key === 'Gravity') return [GRAVITY * unit];
+        if (key === 'CameraFieldOfView') return [view.fov];
+        if (key === 'CameraMinZoomDistance') return [view.minZoom * unit];
+        if (key === 'CameraMaxZoomDistance') return [view.maxZoom * unit];
+        if (key === 'CameraMode') return [view.mode];
         return [key === 'Health' ? (dead ? 0 : health) : (key === 'WalkSpeed' ? SPEED : JUMP) * unit];
       }
       const part = built[id - 1], m = part && part.m;
@@ -111,6 +115,12 @@ const Obby = (() => {
         return;
       }
       if (key.startsWith('Gui')) return gui(id, key, values);
+      if (key === 'Sound') return Sound.play(String(v0));
+      if (key === 'CameraFieldOfView') { view.fov = num(v0, 30, 110); return applyView(); }
+      if (key === 'CameraMinZoomDistance') { view.minZoom = num(v0, 0, 200) / unit; return applyView(); }
+      if (key === 'CameraMaxZoomDistance') { view.maxZoom = num(v0, 0, 200) / unit; return applyView(); }
+      if (key === 'CameraMode') { const was = view.mode; view.mode = v0 === 'first' || v0 === 'LockFirstPerson' ? 'first' : 'classic'; if (was === 'first' && view.mode !== 'first') wanted = 11 * BIG; return applyView(); }
+      if (key === 'Explode') return explode(new THREE.Vector3(...three(-4000, 4000)).divideScalar(unit), num(values[3], 1, 60) / unit);
       if (key === 'New' || key === 'Clone') {
         const from = key === 'Clone' && built[values[0] - 1];
         const m = Parts.make(from ? { ...source.find(d => d.name === from.m.name), name: from.m.name, shape: from.m.userData.shape, color: '#' + from.m.material.color.getHexString(),
@@ -127,6 +137,16 @@ const Obby = (() => {
       if (!m) return;
       let moved = false;
       const before = m.position.clone();
+      if (key === 'Light') return lamp(part, values);
+      if (key === 'Effect') return effect(part, String(v0), !!values[1]);
+      if (key === 'Shape') {
+        const kind = { ball: 'ball', cylinder: 'cylinder', wedge: 'wedge', block: 'block' }[String(v0).toLowerCase()];
+        if (!kind || kind === m.userData.shape || Parts.isLight(m.userData.shape)) return;
+        const other = Parts.make({ name: m.name, shape: kind, color: '#ffffff', pos: [0, 0, 0], size: m.scale.toArray(), rot: [0, 0, 0] });
+        m.geometry.dispose(); m.geometry = other.geometry; other.material.dispose(); m.userData.shape = kind; Parts.retile(m);
+        if (part.solid) shape(part);
+        return;
+      }
       if (key === 'Destroy') { scene.remove(m); part.gone = true; solids = solids.filter(s => s !== part); if (ground === part) ground = null; }
       else if (key === 'Anchored') { part.falls = !v0 && part.solid; part.vy = 0; }
       else if (key === 'Position') { m.position.fromArray(three(-4000, 4000)).divideScalar(unit); moved = true; }
@@ -154,6 +174,59 @@ const Obby = (() => {
       if (window.parent !== window) window.parent.postMessage({ output: kind, text }, location.origin);
     }
   };
+  // lights, fire, sparkles, smoke and explosions made by scripts
+  let effects = [], flashes = [];
+  function lamp(part, values) {
+    const [kind, on, brightness, range, r, g, b] = values, m = part.m;
+    let light = (part.lamps || (part.lamps = {}))[kind];
+    if (!light) {
+      if (!on || scene.children.reduce((n, o) => n + o.children.filter(c => c.isLight).length, 0) >= 16) return;
+      light = part.lamps[kind] = kind === 'spotlight' ? new THREE.SpotLight(0xffffff, 1, 30, .6, .4, 1) : new THREE.PointLight(0xffffff, 1, 30, 1.3);
+      m.add(light);
+      if (kind === 'spotlight') { light.target.position.set(0, -2, 0); m.add(light.target); }
+    }
+    light.visible = !!on;
+    light.intensity = Math.max(0, Math.min(10, Number(brightness) || 0)) * .7;
+    light.distance = Math.max(1, Math.min(120, Number(range) || 1)) / unit;
+    light.color.setRGB(Number(r) || 0, Number(g) || 0, Number(b) || 0);
+  }
+  const EFFECTS = { fire: { color: '#ff8a1f', size: .55, rise: 2.4, life: .8 }, smoke: { color: '#8d9096', size: .8, rise: 1.6, life: 1.6 }, sparkles: { color: '#fff7b0', size: .22, rise: .8, life: 1.1 } };
+  function effect(part, kind, on) {
+    const look = EFFECTS[kind];
+    if (!look) return;
+    const i = effects.findIndex(e => e.part === part && e.kind === kind);
+    if (i >= 0 && !on) { const e = effects.splice(i, 1)[0]; scene.remove(e.points); e.points.geometry.dispose(); e.points.material.dispose(); }
+    if (i >= 0 || !on || effects.length >= 20) return;
+    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(72), 3));
+    const points = new THREE.Points(geometry, new THREE.PointsMaterial({ color: look.color, size: look.size * BIG, transparent: true, opacity: .8, depthWrite: false }));
+    points.frustumCulled = false; scene.add(points);
+    effects.push({ part, kind, look, points });
+  }
+  function explode(where, radius) {
+    if (flashes.length >= 10) return;
+    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: '#ffb12e', transparent: true, depthWrite: false }));
+    m.position.copy(where); scene.add(m); flashes.push({ m, radius, age: 0 });
+    Sound.play('die');
+    if (!dead && !won && where.distanceTo(p) < radius) die();
+  }
+  function animate(dt) {
+    const t = performance.now() / 1000;
+    for (const { part, look, points } of effects) {
+      points.visible = !part.gone;
+      const at = points.geometry.attributes.position, s = part.m.scale;
+      for (let i = 0; i < at.count; i++) {
+        const age = (t / look.life + i * .618) % 1, side = Math.sin(i * 12.9) * .5, back = Math.cos(i * 7.3) * .5;
+        at.setXYZ(i, part.m.position.x + side * s.x * (1 - age * .5), part.m.position.y + s.y / 2 + age * look.rise * BIG, part.m.position.z + back * s.z * (1 - age * .5));
+      }
+      at.needsUpdate = true;
+    }
+    flashes = flashes.filter(f => {
+      f.age += dt / .4;
+      f.m.scale.setScalar(f.radius * Math.min(1, f.age + .2)); f.m.material.opacity = Math.max(0, 1 - f.age);
+      if (f.age < 1 && f.m.parent === scene) return true;
+      scene.remove(f.m); f.m.geometry.dispose(); f.m.material.dispose(); return false;
+    });
+  }
   const guis = new Map();
   function gui(id, key, v) {
     if (key === 'Gui') {
@@ -479,15 +552,18 @@ const Obby = (() => {
     const t = performance.now() / 1000 + offset;
     const u = m.userData;
     u.amount = (u.amount || 0) + ((moving ? 1 : 0) - (u.amount || 0)) * (moving ? .25 : .5);
-    u.walk(clock * 11, u.amount, air);
-    if (u.amount < .05 && !air) u.idle(t); else m.userData.blink(t % 3.6 > 3.45);
+    // arms and legs move into the jump over a few frames instead of jumping there
+    const ms = performance.now(), dt = Math.min(.1, (ms - (u.posedAt || ms)) / 1000); u.posedAt = ms;
+    u.air = (u.air || 0) + ((air ? 1 : 0) - (u.air || 0)) * (1 - Math.exp(-dt * (air ? 9 : 12)));
+    u.walk(clock * 11, u.amount, u.air);
+    if (u.amount < .05 && u.air < .02 && !air) u.idle(t); else m.userData.blink(t % 3.6 > 3.45);
   }
 
   // Shift lock: the mouse turns the camera and your character faces the same way
   const unlock = () => { if (document.pointerLockElement) document.exitPointerLock(); };
   function grab() {
     const c = $('obbyCanvas');
-    if (!lock || menu || won || !c.requestPointerLock) return;
+    if (!(lock || first()) || menu || won || !c.requestPointerLock) return;
     try { const r = c.requestPointerLock(); if (r) r.catch(() => {}); } catch (e) {}
   }
   function shiftLock(on) {
@@ -496,7 +572,7 @@ const Obby = (() => {
   }
   function turn(dx, dy) {
     yaw -= dx * .006;
-    pitch = Math.max(-.6, Math.min(1.45, pitch + dy * .006));
+    pitch = Math.max(first() ? -1.45 : -.6, Math.min(1.45, pitch + dy * .006));
   }
 
   // Esc menu. The game keeps running because other players are in it.
@@ -754,19 +830,58 @@ const Obby = (() => {
     });
   }
 
+  const before = new THREE.Vector3(), at = new THREE.Vector3();
+  // the game's camera settings, from CoreX; scripts can change them
+  let view = { fov: 60, minZoom: 0, maxZoom: 70, mode: 'classic' };
+  const closest = () => Math.max(4 * BIG, view.minZoom), farthest = () => Math.max(closest(), view.maxZoom);
+  function applyView() {
+    cam.fov = innerWidth < innerHeight ? Math.min(110, view.fov + 15) : view.fov; cam.updateProjectionMatrix();
+    if (view.mode === 'first') wanted = dist = 0;
+    else if (wanted || view.minZoom > 0) wanted = Math.max(closest(), Math.min(farthest(), wanted || closest()));
+  }
+  // Graphics: [sharpness, shadow detail]
+  const GRAPHICS = { low: [.7, 0], medium: [1, 1024], high: [2, 2048] };
+  let graphics = 'high';
+  try { graphics = GRAPHICS[localStorage.getItem('core-graphics')] ? localStorage.getItem('core-graphics') : 'high'; } catch (e) {}
+  function applyGraphics() {
+    const [sharp, shadow] = GRAPHICS[graphics];
+    renderer.setPixelRatio(graphics === 'low' ? sharp : Math.min(devicePixelRatio, sharp));
+    renderer.setSize(innerWidth, innerHeight);
+    sun.shadows(shadow);
+  }
+  $('graphics').value = graphics;
+  $('graphics').onchange = () => { graphics = $('graphics').value; try { localStorage.setItem('core-graphics', graphics); } catch (e) {} if (running) applyGraphics(); };
+  // zoomed all the way in: you see through your character's eyes
+  const first = () => wanted === 0;
+  let viewTool = null, viewSlot = 0;
+  function holdInView() {
+    const slot = first() && !dead ? held : 0;
+    if (viewTool && (slot !== viewSlot || viewTool.parent !== scene)) { scene.remove(viewTool); viewTool = null; }
+    viewSlot = slot;
+    const tool = TOOLS[loadout()[slot - 1]];
+    if (!tool) return;
+    if (!viewTool) { viewTool = tool.build(); scene.add(viewTool); }
+    cam.updateMatrixWorld();
+    viewTool.scale.setScalar(SCALE * .6);
+    viewTool.position.set(.8, -.7, -1.5).multiplyScalar(SCALE / .42).applyMatrix4(cam.matrixWorld);
+    viewTool.quaternion.copy(cam.quaternion);
+    viewTool.rotateY(Math.PI); viewTool.rotateX(tool.pose(now() - swungAt) + 1.1);
+  }
   function draw() {
     const moving = !won && !dead && walking;
-    model.position.copy(p);
+    at.copy(p);
+    if (!dead && !won && before.distanceToSquared(p) < 4 * BIG * BIG) at.lerpVectors(before, p, Math.min(1, acc / STEP));
+    model.position.copy(at);
     // turn smoothly toward where you're heading
-    const face = lock && !won ? yaw + Math.PI : moving ? Math.atan2(v.x, v.z) : model.rotation.y;
+    const face = (lock || first()) && !won ? yaw + Math.PI : moving ? Math.atan2(v.x, v.z) : model.rotation.y;
     model.rotation.y += Math.atan2(Math.sin(face - model.rotation.y), Math.cos(face - model.rotation.y)) * .25;
     dist += (wanted - dist) * .2;
     pose(model, moving, !ground && !won, 0);
     holdPose(model, held, swungAt);
-    const flat = Math.cos(pitch) * dist, eye = p.y + 1.4 * BIG * (BIG > 1 ? 1.2 : 1);
+    const flat = Math.cos(pitch) * dist, eye = at.y + 1.4 * BIG * (BIG > 1 ? 1.2 : 1);
     // shift lock looks over the right shoulder
     const side = lock ? BIG : 0;
-    const goalHead = new THREE.Vector3(p.x + Math.cos(yaw) * side, eye, p.z - Math.sin(yaw) * side);
+    const goalHead = new THREE.Vector3(at.x + Math.cos(yaw) * side, eye, at.z - Math.sin(yaw) * side);
     focus = focus ? focus.lerp(goalHead, .35) : goalHead;
     const head = focus.clone();
     cam.position.set(head.x + Math.sin(yaw) * flat, head.y + Math.sin(pitch) * dist, head.z + Math.cos(yaw) * flat);
@@ -775,9 +890,15 @@ const Obby = (() => {
     const block = new THREE.Raycaster(head, away, 0, dist).intersectObjects(solids.map(s => s.m))[0];
     if (block) cam.position.copy(head).addScaledVector(away, Math.max(.3, block.distance - .3));
     cam.lookAt(head);
+    if (first() && !dead) {
+      cam.position.set(at.x, at.y + TALL * .88, at.z);
+      cam.lookAt(cam.position.x - Math.sin(yaw) * Math.cos(pitch), cam.position.y - Math.sin(pitch), cam.position.z - Math.cos(yaw) * Math.cos(pitch));
+    }
     sun.follow(p);
     // don't let a very close camera fill the screen with your own head
-    model.visible = !dead && cam.position.distanceTo(head) > 1.8 * BIG;
+    model.visible = !dead && !first() && cam.position.distanceTo(head) > 1.8 * BIG;
+    $('obbyAim').hidden = !(lock || first());
+    holdInView();
     renderer.render(scene, cam);
   }
   function tick(ms) {
@@ -786,15 +907,15 @@ const Obby = (() => {
     const dt = Math.min(.1, (ms - (last || ms)) / 1000);
     acc += dt; last = ms;
     if (skew !== null) clock = (Date.now() + skew) / 1000 % 100000 - acc;
-    while (acc >= STEP) { step(); acc -= STEP; }
-    drawOthers(dt); fly(dt); draw(); Social.frame(cam, model, others, 6 * BIG, 45 * BIG); share(ms); hud(); if (menu) list();
+    while (acc >= STEP) { before.copy(p); step(); acc -= STEP; }
+    drawOthers(dt); fly(dt); animate(dt); draw(); Social.frame(cam, model, others, 6 * BIG, 45 * BIG); share(ms); hud(); if (menu) list();
   }
 
   function resize() {
     if (!running) return;
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h); cam.aspect = w / h;
-    cam.fov = w < h ? 75 : 60; cam.updateProjectionMatrix();
+    cam.fov = w < h ? Math.min(110, view.fov + 15) : view.fov; cam.updateProjectionMatrix();
   }
   const release = () => { keys = {}; stick.x = stick.y = 0; $('obbyKnob').style.transform = ''; };
 
@@ -837,7 +958,7 @@ const Obby = (() => {
 
     document.addEventListener('pointerlockchange', () => {
       // Esc frees the mouse before the page sees the key, so open the menu here
-      if (running && lock && !menu && !won && !document.pointerLockElement && document.activeElement !== $('chatText')) { unlockedAt = performance.now(); showMenu(true); }
+      if (running && (lock || first()) && !menu && !won && !document.pointerLockElement && document.activeElement !== $('chatText')) { unlockedAt = performance.now(); showMenu(true); }
     });
     addEventListener('mousemove', e => { if (running && !menu && document.pointerLockElement) turn(e.movementX, e.movementY); });
     $('obbyMenuButton').onclick = () => showMenu(!menu);
@@ -860,7 +981,15 @@ const Obby = (() => {
     c.addEventListener('wheel', e => {
       e.preventDefault();
       const pixels = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-      wanted = Math.max(4 * BIG, Math.min(30 * BIG, wanted * Math.exp(pixels * .0012)));
+      if (view.mode === 'first') return;
+      if (first()) {
+        if (pixels > 0) { wanted = closest(); pitch = Math.max(-.6, pitch); if (!lock) unlock(); }
+        return;
+      }
+      const next = Math.min(farthest(), wanted * Math.exp(pixels * .0012));
+      if (next >= closest()) wanted = next;
+      else if (view.minZoom > 0) wanted = closest();
+      else { wanted = dist = 0; grab(); } // the next click locks the mouse if the browser asks for one
     }, { passive: false });
     c.onpointerup = e => { if (look && look.click && Math.hypot(e.clientX - look.sx, e.clientY - look.sy) < 8) attack(); look = null; };
     c.onpointercancel = () => { look = null; };
@@ -892,7 +1021,7 @@ const Obby = (() => {
       cam = new THREE.PerspectiveCamera(60, 1, .1, 200);
       controls();
     }
-    scene = new THREE.Scene();
+    scene = new THREE.Scene(); effects = []; flashes = []; viewTool = null;
     if (sun) sun.dispose();
     sun = Light.apply(renderer, scene, custom() && level3.parts.some(d => d.shape === 'lighting' && d.mat === 'night'));
     const size = SIZES[custom() ? 'big' : 'small'];
@@ -913,7 +1042,9 @@ const Obby = (() => {
     $('obbyPill').classList.toggle('solo', solo); $('obbyBoard').hidden = innerWidth <= 700; $('obbyListButton').setAttribute('aria-pressed', !$('obbyBoard').hidden);
     Social.start(data => { if (!socket || socket.readyState !== 1) return false; socket.send(JSON.stringify(data)); return true; });
     if (solo) $('chat').hidden = true;
-    pitch = .4; dist = wanted = 11 * BIG; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
+    pitch = .4; dist = wanted = 11 * BIG; last = 0;
+    const settings = custom() && level3.parts.find(d => d.shape === 'camera');
+    view = { fov: 60, minZoom: 0, maxZoom: 30 * BIG, mode: 'classic', ...(settings && { fov: settings.fov, minZoom: settings.minZoom, maxZoom: settings.maxZoom, mode: settings.mode }) }; acc = 0; clock = 0; sent = 0; connect(); resize(); applyView(); applyGraphics(); frame = requestAnimationFrame(tick);
     return true;
   }
   function close() {

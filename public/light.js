@@ -18,6 +18,11 @@ const Light = (() => {
     scene.add(sun, sun.target);
     return {
       // keeps the shadows sharp around whatever you're looking at
+      // graphics setting: shadow detail, or 0 for none
+      shadows(size) {
+        sun.castShadow = size > 0;
+        if (size && sun.shadow.mapSize.x !== size) { sun.shadow.mapSize.set(size, size); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
+      },
       follow(at) { sun.target.position.copy(at); sun.position.set(at.x + 35, at.y + 70, at.z + 25); },
       dispose() { scene.remove(fill, sun, sun.target); if (sun.shadow.map) sun.shadow.map.dispose(); scene.background.dispose(); }
     };

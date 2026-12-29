@@ -89,3 +89,7 @@ CREATE TABLE IF NOT EXISTS quick_codes (
   expires_at timestamptz NOT NULL
 );
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS scripted boolean NOT NULL DEFAULT false;
+-- The game's page: what its maker wrote and the picture they chose
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS genre text NOT NULL DEFAULT 'All genres';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS thumbnail text;

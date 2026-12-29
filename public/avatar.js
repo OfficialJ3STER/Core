@@ -501,10 +501,11 @@ const Avatar = (() => {
     // Running pose for games: swing limbs at the hips and shoulders, or lift the arms mid-jump
     g.userData.walk = (phase, amount, air) => {
       moving.forEach(m => { const { p, z } = m.userData.rest; m.position.copy(p); m.rotation.set(0, 0, z); });
+      const up = Number(air) || 0; // 0 on the ground to 1 in the air, so jumping eases in and out
       [-1, 1].forEach((s, side) => {
-        const a = air ? s * .45 : Math.sin(phase) * .7 * amount * s;
-        swing(legs[side], 1.6, a);
-        if (!(held && side)) arms[side].forEach(m => swing(m, 3, air ? -2.6 : -a));
+        const run = Math.sin(phase) * .7 * amount * s;
+        swing(legs[side], 1.6, run + (s * .45 - run) * up);
+        if (!(held && side)) arms[side].forEach(m => swing(m, 3, -run + (run - 2.6) * up));
       });
       if (held) { carry(); held.flicker(phase / 11); }
       if (shine) shine(phase / 11);

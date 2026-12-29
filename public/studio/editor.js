@@ -3,7 +3,9 @@ const Editor = (() => {
   const $ = id => document.getElementById(id);
   let sun, renderer, scene, cam, gizmo, outlines, pivot, parts = [], sel = [], frame = 0, last = 0;
   let mode = 'select', history = [], saved = '';
-  let guis = [], folders = [], speed = 24, steps = { move: 1, turn: 15 }, snapping = true, globals = [], night = false, picked = null; // picked: a script or the Lighting settings
+  let guis = [], folders = [], speed = 24, steps = { move: 1, turn: 15 }, snapping = true, globals = [], night = false, picked = null; // picked: a script, the Lighting or the Camera settings
+  const CAMERA = { fov: 60, minZoom: 0, maxZoom: 70, mode: 'classic' };
+  let view = { ...CAMERA };
   let yaw = 0, pitch = 0, keys = {}, drag = null;
 
   const make = d => { const m = Parts.make(d); m.userData.scripts = copy(d.scripts || []); m.userData.in = d.in || 'workspace'; m.userData.id = d.id; m.userData.collide = d.collide !== false; m.userData.anchored = d.anchored !== false; m.userData.canTouch = d.canTouch !== false; Light.mark(m); scene.add(m); parts.push(m); return m; };
@@ -22,11 +24,13 @@ const Editor = (() => {
       ...(Parts.isLight(u.shape) && { brightness: u.brightness, range: u.range, angle: u.angle }),
       ...(u.id && { id: u.id }), ...(u.in !== 'workspace' && { in: u.in }), ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
       ...(u.transparency && { transparency: u.transparency }), ...(u.reflectance && { reflectance: u.reflectance }), ...(u.castShadow === false && { castShadow: false }), ...(u.canTouch === false && { canTouch: false }),
+      ...(u.decals && u.decals.length && { decals: u.decals.map(d => ({ face: d.face, image: d.image })) }),
       ...(u.scripts.length && { scripts: copy(u.scripts) }) };
   }
   // everything in the project, the way it's saved
   const serialize = () => [...guis, ...folders.map(f => ({ name: f.name, shape: f.tool ? 'tool' : 'folder', id: f.id, in: f.in })), ...parts.map(data), ...globals.map(g => ({ name: g.name, shape: g.type, source: g.source, in: g.in })),
-    ...(night ? [{ name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : [])];
+    ...(night ? [{ name: 'Lighting', shape: 'lighting', color: '#000000', pos: [0, 0, 0], size: [1, 1, 1], rot: [0, 0, 0], grid: false, mat: 'night' }] : []),
+    ...(Object.keys(CAMERA).some(k => view[k] !== CAMERA[k]) ? [{ name: 'Camera', shape: 'camera', ...view }] : [])];
   const snapshot = () => JSON.stringify(serialize());
   const scriptCount = () => parts.reduce((n, m) => n + m.userData.scripts.length, globals.length);
 
@@ -39,13 +43,14 @@ const Editor = (() => {
     return list;
   }
   function load(list) {
-    parts.forEach(free); parts = []; globals = []; folders = []; guis = []; picked = null;
+    parts.forEach(free); parts = []; globals = []; folders = []; guis = []; picked = null; view = { ...CAMERA };
     const dark = list.some(d => d.shape === 'lighting' && d.mat === 'night');
     if (dark !== night) { night = dark; relight(); }
     list.forEach(d => {
       // the old flat grass ground becomes terrain
       if (d.shape === 'block' && d.name === 'Ground' && d.color === '#5f9e47') d = { ...d, shape: 'terrain', mat: 'grass', pos: [d.pos[0], d.pos[1] + d.size[1] / 2 - 8, d.pos[2]], size: [d.size[0], 16, d.size[2]] };
       if (d.shape === 'lighting') return;
+      if (d.shape === 'camera') { view = { fov: d.fov, minZoom: d.minZoom, maxZoom: d.maxZoom, mode: d.mode }; return; }
       if (/script$/.test(d.shape)) globals.push({ name: d.name, type: d.shape, source: d.source, in: d.in || 'server' });
       else if (GUI_LIST.includes(d.shape)) guis.push({ ...d });
       else if (d.shape === 'folder' || d.shape === 'tool') folders.push({ name: d.name, id: d.id, in: d.in || 'workspace', ...(d.shape === 'tool' && { tool: true }) });
@@ -298,6 +303,21 @@ const Editor = (() => {
     api.onReload(); select([]); commit();
   }
   function change(key, value) {
+    if (picked && picked.camera) {
+      if (key === 'mode') view.mode = value === 'first' ? 'first' : 'classic';
+      else { const [low, high] = key === 'fov' ? [30, 110] : [0, 200]; view[key] = Math.round(Math.max(low, Math.min(high, value))); }
+      return commit();
+    }
+    if (key === 'addDecal' || key === 'removeDecal') {
+      const m = sel[0];
+      if (!m || Parts.isLight(m.userData.shape)) return;
+      const list = (m.userData.decals || []).filter(d => d.face !== (key === 'addDecal' ? value.face : value));
+      if (key === 'addDecal') {
+        if (parts.reduce((n, x) => n + (x.userData.decals || []).reduce((s, d) => s + d.image.length, 0), 0) + value.image.length > 1000000) return api.onNotice('This project has no room for more pictures. Remove a decal first.');
+        list.push(value);
+      }
+      Parts.decals(m, list); return commit();
+    }
     if (key === 'time') { night = value === 'night'; relight(); return commit(); }
     if (picked && picked.gui) {
       const g = picked.gui;
@@ -461,6 +481,7 @@ const Editor = (() => {
     const holder = (name, key) => { row(name, 'root', 0, { drop: key, add: ALL, insert: type => insert(type, key) }); inside(key, 1); };
     holder('Workspace', 'workspace');
     row('Lighting', 'lighting', 0, { selected: !!picked && !!picked.lighting, pick: () => { select([]); picked = { lighting: true }; api.onChange(); } });
+    row('Camera', 'camera', 0, { selected: !!picked && !!picked.camera, pick: () => { select([]); picked = { camera: true }; api.onChange(); } });
     holder('ReplicatedStorage', 'replicated');
     holder('ServerScriptService', 'server');
     row('StarterGui', 'root', 0, { add: [...GUI_LIST, 'localscript'], insert: type => insert(type, 'startergui') });
@@ -474,13 +495,14 @@ const Editor = (() => {
   function current() {
     if (picked && picked.gui) return { ...picked.gui, kind: 'gui' };
     if (picked && picked.folder) return { kind: 'folder', name: picked.folder.name };
+    if (picked && picked.camera) return { kind: 'camera', ...view };
     if (picked && picked.lighting) return { kind: 'lighting', time: night ? 'night' : 'day' };
     if (picked) return { kind: 'script', name: picked.script.name, type: NAMES[picked.script.type], where: picked.owner ? picked.owner.name : PLACES[picked.script.in] || (folders.find(f => f.id === picked.script.in) || {}).name, script: picked.script };
     if (sel.length > 1) {
       const all = sel.map(m => ({ ...data(m), mat: m.userData.mat }));
       return { kind: 'many', count: sel.length, color: all[0].color, mat: all[0].mat, lights: all.every(d => Parts.isLight(d.shape)), brightness: all[0].brightness, range: all[0].range };
     }
-    return the() && { kind: 'part', collide: sel[0].userData.collide, anchored: sel[0].userData.anchored, canTouch: sel[0].userData.canTouch, castShadow: sel[0].userData.castShadow !== false, transparency: sel[0].userData.transparency || 0, reflectance: sel[0].userData.reflectance || 0, ...data(sel[0]), mat: sel[0].userData.mat, castShadow: sel[0].userData.castShadow !== false, canTouch: sel[0].userData.canTouch };
+    return the() && { kind: 'part', collide: sel[0].userData.collide, anchored: sel[0].userData.anchored, canTouch: sel[0].userData.canTouch, castShadow: sel[0].userData.castShadow !== false, transparency: sel[0].userData.transparency || 0, reflectance: sel[0].userData.reflectance || 0, ...data(sel[0]), mat: sel[0].userData.mat, castShadow: sel[0].userData.castShadow !== false, canTouch: sel[0].userData.canTouch, decals: (sel[0].userData.decals || []).map(d => d.face) };
   }
   // Toolbox: what's selected, as a list that can be uploaded
   function capture() {

@@ -53,13 +53,15 @@ async function showHome() {
 
 let current = 0, saving = false, leaving = false;
 let projectName = '';
+let gamePage = {}, newThumb; // what the game's page on Core shows
+function showThumb(src) { $('thumbView').hidden = $('thumbRemove').hidden = !src; if (src) $('thumbView').src = src; }
 async function openProject(p) {
   projectName = p.name;
   toolbox();
   let project;
   try { project = await api('/api/projects/' + p.id); }
   catch (e) { tab = 'mine'; await showHome(); $('homeErr').textContent = e.message; return; }
-  current = project.id; leaving = false; $('back').textContent = '◂ Projects';
+  current = project.id; leaving = false; gamePage = { description: project.description || '', genre: project.genre || 'All genres', thumbnail: project.thumbnail || null }; $('back').textContent = '◂ Projects';
   $('code').hidden = true; editing = null; $('output').replaceChildren();
   screen('editor'); $('title').textContent = project.name;
   try { Editor.open(project); } catch (e) { tab = 'mine'; await showHome(); $('homeErr').textContent = "This computer can't run the 3D editor."; return; }
@@ -124,6 +126,7 @@ const ICONS = {
   frame: svg('<path d="M2 3h12v10H2z" opacity=".7"/>', '#8fb8ff'), textlabel: svg('<path d="M3 3h10v3H9v7H7V6H3z"/>', '#e6e7ea'), textbutton: svg('<rect x="1" y="5" width="14" height="7" rx="3"/>', '#4da3ff'),
   terrain: svg('<path d="M0 14l5-9 3 5 2-3 6 7z"/>', '#6cc24a'),
   folder: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
+  camera: svg('<rect x="1" y="4" width="10" height="8" rx="1.5"/><path d="M11 8l4-3v6z"/>', '#9fb4ff'),
   tool: svg('<path d="M11 1h4v4l-7 7-4-4z"/><path d="M3 9l4 4-2 2-4-4z" opacity=".6"/>', '#ffb020'),
   root: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
   block: svg('<path d="M8 1l6 3-6 3-6-3z"/><path d="M2 5l5.5 3v7L2 12zM14 5L8.500 8v7l5.500-3z" opacity=".65"/>', '#8fb8ff'),
@@ -144,6 +147,19 @@ function choose(value, options, label, change) {
   s.append(...options.map(o => { const e = el('option', '', o[0].toUpperCase() + o.slice(1)); e.value = o; return e; }));
   s.value = value; s.onchange = () => change(s.value);
   return s;
+}
+async function shrink(file, width, height, most) {
+  if (!file || !file.type.startsWith('image/')) return null;
+  let img;
+  try { img = await createImageBitmap(file); } catch (e) { return null; }
+  for (let scale = 1; scale > .2; scale *= .75) {
+    const c = document.createElement('canvas'), fit = Math.min(1, width / img.width, height / img.height) * scale;
+    c.width = Math.max(1, Math.round(img.width * fit)); c.height = Math.max(1, Math.round(img.height * fit));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/webp', .82);
+    if (data.length <= most) return data;
+  }
+  return null;
 }
 function number(d, key, label) {
   return [el('span', '', label), cell(input('number', d[key], label, x => Number.isFinite(Number(x)) && x !== '' ? Editor.change(key, Number(x)) : panels()))];
@@ -172,6 +188,9 @@ function panels() {
     el('span', '', 'Color'), cell(input('color', d.color, 'Color', v => Editor.change('color', v))),
     ...(d.lights ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range')]
       : [el('span', '', 'Material'), cell(choose(d.mat, Parts.MATERIALS, 'Material', v => Editor.change('mat', v)))]));
+  if (d.kind === 'camera') return $('props').replaceChildren(el('span', '', 'CameraMode'), cell(choose(d.mode, ['classic', 'first'], 'CameraMode', v => Editor.change('mode', v))),
+    ...number(d, 'fov', 'FieldOfView'), ...number(d, 'minZoom', 'MinZoom'), ...number(d, 'maxZoom', 'MaxZoom'),
+    el('span', '', 'Tip'), el('span', '', 'first locks first person. MinZoom above 0 turns first person off.'));
   if (d.kind === 'lighting') return $('props').replaceChildren(el('span', '', 'Time of day'), cell(choose(d.time, ['day', 'night'], 'Time of day', v => Editor.change('time', v))));
   if (d.kind === 'gui') return $('props').replaceChildren(...[['name', 'Name', 'text'], ['text', 'Text', 'text'], ['color', 'Color', 'color']].flatMap(([k, label, type]) =>
     [el('span', '', label), cell(input(type, d[k], label, v => Editor.change(k, v)))]), ...number(d, 'x', 'X'), ...number(d, 'y', 'Y'), ...number(d, 'w', 'Width'), ...number(d, 'h', 'Height'));
@@ -190,6 +209,15 @@ function panels() {
     return [el('span', '', label), box];
   };
   const light = Parts.isLight(d.shape);
+  // pictures on the faces of the part
+  const face = choose('front', ['front', 'back', 'left', 'right', 'top', 'bottom'], 'Decal face', () => {});
+  const file = el('input'); file.type = 'file'; file.accept = 'image/png,image/jpeg,image/webp'; file.setAttribute('aria-label', 'Decal picture');
+  file.onchange = async () => {
+    const side = face.value, image = await shrink(file.files[0], 256, 256, 90000);
+    if (image) Editor.change('addDecal', { face: side, image }); else $('state').textContent = "That picture couldn't be used.";
+  };
+  const decalRows = light ? [] : [el('span', '', 'Decal face'), cell(face), el('span', '', 'Add decal'), cell(file),
+    ...(d.decals || []).flatMap(side => { const x = el('button', '', 'Remove'); x.onclick = () => Editor.change('removeDecal', side); return [el('span', '', 'Decal: ' + side), cell(x)]; })];
   $('props').replaceChildren(...name,
     el('span', '', 'Color'), cell(input('color', d.color, 'Color', v => Editor.change('color', v))),
     ...(light ? [...number(d, 'brightness', 'Brightness'), ...number(d, 'range', 'Range'), ...(d.shape === 'spotlight' ? number(d, 'angle', 'Angle') : [])]
@@ -200,7 +228,7 @@ function panels() {
       return [el('span', '', label), cell(box)];
     })),
     ...three('pos', 'Position'), ...three('size', 'Size'), ...three('rot', 'Rotation'),
-    el('span', '', 'Shape'), el('span', '', d.shape));
+    el('span', '', 'Shape'), el('span', '', d.shape), ...decalRows);
 }
 // The Explorer: click selects, Ctrl or Shift click selects more, double-click opens a script, + inserts
 const TYPES = { frame: 'Frame', textlabel: 'TextLabel', textbutton: 'TextButton', terrain: 'Terrain', folder: 'Folder', tool: 'Tool', block: 'Block', ball: 'Ball', cylinder: 'Cylinder', wedge: 'Wedge', spawn: 'SpawnPoint', pointlight: 'PointLight', spotlight: 'SpotLight', script: 'Script', localscript: 'LocalScript', modulescript: 'ModuleScript' };
@@ -237,7 +265,7 @@ addEventListener('pointerdown', e => { if (!e.target.closest('#insert, .plus')) 
 let editing = null;
 function check() {
   const { lua, lauxlib, to_luastring, to_jsstring } = fengari, L = lauxlib.luaL_newstate();
-  const ok = lauxlib.luaL_loadbuffer(L, to_luastring($('source').value), null, to_luastring('=line')) === lua.LUA_OK;
+  const ok = lauxlib.luaL_loadbuffer(L, to_luastring(Scripts.prepare($('source').value)), null, to_luastring('=line')) === lua.LUA_OK;
   $('codeError').textContent = ok ? '' : to_jsstring(lua.lua_tostring(L, -1));
   lua.lua_close(L);
 }
@@ -424,14 +452,26 @@ $('studioDlg').onclose = () => {
 $('projectSet').onclick = () => {
   $('setName').value = projectName;
   $('setTime').value = Editor.parts().some(p => p.shape === 'lighting' && p.mat === 'night') ? 'night' : 'day';
+  if (!$('setGenre').options.length) $('setGenre').append(...['All genres','Adventure','Obby','Fighting','Roleplay','Simulator','Tycoon','Racing','Shooter','Horror','Puzzle','Hangout','Building','Sports'].map(g => new Option(g, g)));
+  $('setGenre').value = gamePage.genre; $('setAbout').value = gamePage.description; $('setThumb').value = ''; newThumb = undefined; showThumb(gamePage.thumbnail);
   $('projectDlg').returnValue = ''; $('projectDlg').showModal();
 };
 $('projectDlg').onclose = async () => {
   if ($('projectDlg').returnValue !== 'ok') return;
   Editor.change('time', $('setTime').value);
+  const page = { description: $('setAbout').value.trim(), genre: $('setGenre').value, ...(newThumb !== undefined && { thumbnail: newThumb }) };
+  try {
+    const saved = await api(`/api/projects/${current}/page`, 'PUT', page);
+    gamePage = { ...gamePage, ...page, description: saved.description };
+  } catch (e) { $('state').textContent = e.message; }
   const name = $('setName').value.trim();
   if (!name || name === projectName) return;
   try { await api(`/api/projects/${current}/name`, 'PUT', { name }); projectName = name; $('title').textContent = name; }
   catch (e) { $('state').textContent = e.message; }
 };
+$('setThumb').onchange = async () => {
+  const data = await shrink($('setThumb').files[0], 640, 360, 300000);
+  if (data) { newThumb = data; showThumb(data); } else $('state').textContent = "That picture couldn't be used.";
+};
+$('thumbRemove').onclick = () => { newThumb = null; $('setThumb').value = ''; showThumb(null); };
 $('source').onclick = $('source').onblur = () => { $('hints').hidden = true; };

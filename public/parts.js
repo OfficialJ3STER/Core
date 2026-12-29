@@ -120,6 +120,21 @@ const Parts = (() => {
     finish(m);
   }
 
+  // Decals: pictures stuck on the faces of a part
+  const FACES = { front: [[0, 0, .502], [0, 0, 0]], back: [[0, 0, -.502], [0, Math.PI, 0]], right: [[.502, 0, 0], [0, Math.PI / 2, 0]],
+    left: [[-.502, 0, 0], [0, -Math.PI / 2, 0]], top: [[0, .502, 0], [-Math.PI / 2, 0, 0]], bottom: [[0, -.502, 0], [Math.PI / 2, 0, 0]] };
+  function decals(m, list) {
+    for (const old of [...m.children].filter(c => c.userData.decal)) { m.remove(old); old.geometry.dispose(); if (old.material.map) old.material.map.dispose(); old.material.dispose(); }
+    m.userData.decals = list || [];
+    for (const d of m.userData.decals) {
+      if (!FACES[d.face] || !/^data:image\//.test(d.image)) continue;
+      const [at, turn] = FACES[d.face];
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: new THREE.TextureLoader().load(d.image), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+      plane.position.set(...at); plane.rotation.set(...turn); plane.userData.decal = true;
+      m.add(plane);
+    }
+  }
+
   // Transparency, Reflectance and CastShadow
   function finish(m) {
     const u = m.userData, s = m.material;
@@ -170,8 +185,9 @@ const Parts = (() => {
     }
     Object.assign(m.userData, { transparency: d.transparency || 0, reflectance: d.reflectance || 0, castShadow: d.castShadow !== false });
     if (d.transparency || d.reflectance || d.castShadow === false) finish(m);
+    if (d.decals && d.decals.length && !isLight(d.shape)) decals(m, d.decals);
     retile(m);
     return m;
   }
-  return { gui, make, retile, setMaterial, finish, glow, isLight, MATERIALS };
+  return { gui, make, retile, setMaterial, finish, decals, glow, isLight, MATERIALS };
 })();

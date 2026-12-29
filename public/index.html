@@ -298,6 +298,8 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 #obbySettings .vol{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px}
 #obbySettings .vol input{flex:1;max-width:260px}
 #obbyHotbar button span.word{display:block;font:700 11px sans-serif;color:#fff;max-width:52px;overflow:hidden;text-overflow:ellipsis;margin:0 auto}
+i.custom::before,i.custom::after{display:none!important}
+#obbySettings .vol select{flex:1;max-width:260px;font:inherit;padding:4px;border-radius:6px;background:#111216;color:#fff;border:1px solid #ffffff44}
 </style>
 </head>
 <body>
@@ -446,7 +448,7 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div>
 <div class="tabs"><button data-tab="people" aria-pressed="true">People</button><button data-tab="settings" aria-pressed="false">Settings</button><button data-tab="report" aria-pressed="false">Report</button><button data-tab="help" aria-pressed="false">Help</button></div>
 <ul id="obbyPlayers" class="page"></ul>
-<div id="obbySettings" class="page" hidden><button id="obbyShiftSetting"></button> <button id="voiceLeave" hidden>Leave voice chat</button>
+<div id="obbySettings" class="page" hidden><button id="obbyShiftSetting"></button> <label class="vol">Graphics<select id="graphics"><option value="low">Low (fastest)</option><option value="medium">Medium</option><option value="high">High</option></select></label><button id="voiceLeave" hidden>Leave voice chat</button>
 <label class="vol">Game sounds<input type="range" id="volGame" min="0" max="100"></label><label class="vol">Voice chat<input type="range" id="volVoice" min="0" max="100"></label></div>
 <div id="obbyReport" class="page" hidden><label for="repWho">Who?</label><select id="repWho"></select><label for="repWhy">Why?</label><select id="repWhy"><option>Bullying or harassment</option><option>Cheating</option><option>Inappropriate name or avatar</option><option>Inappropriate game content</option><option>Scam</option><option>Other</option></select><textarea id="repNote" maxlength="300" rows="3" placeholder="What happened?" aria-label="What happened?"></textarea><button id="repSend">Send report</button><p id="repStatus" role="status"></p></div>
 <div id="obbyHelp" class="page" hidden><p>Move: WASD or arrow keys</p><p>Jump: Space</p><p>Shift lock: Shift</p><p>Sword: 1 to take it out, click to swing</p><p>Chat: / then Enter</p><p>Voice: the mic button at the top</p><p>Menu: Esc</p></div>
@@ -580,7 +582,7 @@ async function openProfile(name){
       if(it.limited)card.append(el('span','lim',it.serial?`LIMITED #${it.serial}`:'LIMITED'));
       return card}):[el('p','empty','Not wearing any items.')]));
     $('pGames').replaceChildren(...(p.games.length?p.games.map(g=>{
-      const b=el('button','card game made');b.append(el('i'),el('b','',g.name));
+      const art=el('i');paint(art,(GAMES[g.id]||{}).thumb);const b=el('button','card game made');b.append(art,el('b','',g.name));
       b.onclick=async()=>{await loadGames();location.hash='#/games/'+g.id};return b}):[el('p','empty','No published games yet.')]));
     $('pBio').textContent=p.relation==='self'?"":p.bio===null?"Only friends can read this.":p.bio||"Nothing here yet.";
     $('bio').value=p.bio||'';$('bioForm').hidden=p.relation!=='self';$('pBody').hidden=false;
@@ -609,7 +611,7 @@ async function joinGame(id){
 let featured='sky-obby';
 function feature(online){
   const best=Object.keys(GAMES).reduce((a,b)=>(online[b]||0)>(online[a]||0)?b:a,'sky-obby'),n=online[best]||0,g=GAMES[best];
-  featured=best;$('featured').className='hero '+best;$('featTitle').textContent=g.title;
+  featured=best;$('featured').className='hero '+best;paint($('featured'),g.thumb);$('featTitle').textContent=g.title;
   $('featTag').textContent=g.tagline||'A game made by a Core player.';
   $('featLabel').textContent=n?'Trending now':'Featured';$('featCount').textContent=n?`${n} playing`:'';
 }
@@ -817,18 +819,28 @@ const GAMES={
   'sword-arena':{title:'Sword Arena',genre:'Genre: Fighting',tagline:'Draw your sword. Last one standing wins the bragging rights.',about:'Sword fight other players. Press 1 to take out your sword, then click to swing. Four hits knocks a player out.'}
 };
 let gameId='sky-obby';
+// a picture the game's maker chose, over the usual art
+const thumbUrl=(id,v)=>v?`api/thumb/${id}?v=${v}`:'';
+function paint(node,url){
+  node.style.background=url?`url("${url}") center/cover`:'';
+  node.classList.toggle('custom',!!url);
+}
 async function loadGames(){
   try{
-    const {games,official={},online={}}=await api('/api/games');
+    const {games,official={},online={},pages={}}=await api('/api/games');
     for(const [id,by] of Object.entries(official)){
       const g=GAMES[id];if(!g)continue;
-      g.base=g.base||g.about;g.about=`${g.base} Made by ${by}.`;
+      const page=pages[id]||{};
+      g.base=g.base||g.about;g.genre0=g.genre0||g.genre;g.about=`${page.description||g.base} Made by ${by}.`;
+      g.genre=page.genre&&page.genre!=='All genres'?page.genre:g.genre0;g.thumb=thumbUrl(id,page.thumb);
+      paint($(id==='sky-obby'?'openObby':'openSword').querySelector('i'),g.thumb);
       $(id==='sky-obby'?'openObby':'openSword').querySelector('span').textContent='By '+by;
     }
     for(const id of Object.keys(GAMES))if(/^p\d+$/.test(id))delete GAMES[id];
     $('madeGames').replaceChildren(...games.map(g=>{
-      GAMES[g.id]={title:g.name,about:`Made by ${g.by} in CoreX.`};
-      const b=el('button','card game made');b.append(el('i'),el('b','',g.name),el('span','',`By ${g.by}`));
+      GAMES[g.id]={title:g.name,about:g.description?`${g.description} Made by ${g.by}.`:`Made by ${g.by} in CoreX.`,genre:g.genre,thumb:thumbUrl(g.id,g.thumb)};
+      const art=el('i');paint(art,GAMES[g.id].thumb);
+      const b=el('button','card game made');b.append(art,el('b','',g.name),el('span','',`By ${g.by}`));
       b.onclick=()=>{location.hash='#/games/'+g.id};return b}));
     feature(online);search();route();
   }catch(e){$('status').textContent=e.message}
@@ -850,7 +862,7 @@ async function loadOnline(){
 function route(){
   if(!user)return;
   const id=location.hash.replace('#/games/','');
-  if(Object.hasOwn(GAMES,id)){view="game";gameId=id;$('gameTitle').textContent=GAMES[id].title;$('gameAbout').textContent=GAMES[id].about;$('gamePage').className='hero '+id;
+  if(Object.hasOwn(GAMES,id)){view="game";gameId=id;$('gameTitle').textContent=GAMES[id].title;$('gameAbout').textContent=GAMES[id].about;$('gamePage').className='hero '+id;paint($('gamePage'),GAMES[id].thumb);
     $('tagline').textContent=GAMES[id].tagline||'A game made by a Core player.';$('genre').textContent=GAMES[id].genre||'Made in CoreX';$('online').textContent=$('serverCount').textContent='';showTab('about');$('takeDown').hidden=!(me.admin&&/^p/.test(id));$('getApp').hidden=true;loadOnline();render();scrollTo(0,0)}
   else if(view==="game"){view="home";render()}
   if(autoPlay&&inApp&&view==="game"){autoPlay=false;$('playObby').click()}

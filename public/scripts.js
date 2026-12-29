@@ -58,6 +58,8 @@ local Random = {new = function() return {
 local Enum = {KeyCode = setmetatable({}, {__index = function(_, k) return k end}),
   UserInputType = setmetatable({}, {__index = function(_, k) return k end}),
   Material = setmetatable({}, {__index = function(_, k) return string.lower(k) == 'smoothplastic' and 'smooth' or string.lower(k) end}),
+  CameraMode = {LockFirstPerson = 'first', Classic = 'classic'},
+  PartType = {Ball = 'ball', Block = 'block', Cylinder = 'cylinder', Wedge = 'wedge'},
   EasingStyle = setmetatable({}, {__index = function(_, k) return k end}), EasingDirection = setmetatable({}, {__index = function(_, k) return k end})}
 
 local sleeping, clock = {}, 0
@@ -88,6 +90,7 @@ local function signal()
 end
 
 local parts, order, byName, fireTouched, loose = {}, {}, {}, {}, {}
+local holders, localPlayerRef, childrenOfRef = {}, nil, nil
 local workspace, storage
 
 local function find(list, name) for _, o in ipairs(list) do if o.Name == name then return o end end end
@@ -154,7 +157,8 @@ local function part(id, name)
       elseif k == 'CastShadow' or k == 'Reflectance' or k == 'CanTouch' then hset(id, k, v)
       elseif k == 'Transparency' or k == 'CanCollide' or k == 'Material' or k == 'Anchored' or k == 'Brightness' or k == 'Range' or k == 'Enabled' then hset(id, k, v)
       elseif k == 'Name' then byName[name] = nil name = tostring(v) byName[name] = p
-      elseif k == 'Parent' then if v == nil then methods.Destroy() end
+      elseif k == 'Shape' then hset(id, 'Shape', v)
+      elseif k == 'Parent' then if v == nil then methods.Destroy() elseif v ~= workspace then local into = childrenOfRef(v) if into then into[#into + 1] = p end end
       else error(tostring(k) .. ' cannot be set on ' .. name, 2) end
     end})
   parts[id], fireTouched[id] = p, fire
@@ -167,7 +171,9 @@ make = function(name)
   assert(made < 300, 'a game can create up to 300 parts')
   made = made + 1
   last = last + 1
-  return (part(last, name))
+  local p, children = part(last, name)
+  holders[last] = {p, children}
+  return p
 end
 local UDim2 = {new = function(a, b, c, d) return {XS = a or 0, XO = b or 0, YS = c or 0, YO = d or 0} end}
 UDim2.fromScale = function(x, y) return UDim2.new(x, 0, y, 0) end
@@ -198,52 +204,155 @@ end
 local __guiClick
 function __click(id) if clicks[id] then clicks[id]() elseif __guiClick then __guiClick(id) end end
 
--- leaderstats: a Folder named "leaderstats" in the player, holding values
+-- Other objects. Ones named "leaderstats" put their values on the leaderboard.
 local playerStats
-local function statValue(class)
-  local data, o = {Name = 'Value', Value = class == 'StringValue' and '' or 0}, {}
-  local function show() if data.Parent and data.Parent == playerStats then hset(0, 'Stat', data.Name, tostring(data.Value)) end end
-  return setmetatable(o, {__metatable = 'locked', __index = function(_, k) if k == 'ClassName' then return class end return data[k] end,
-    __newindex = function(_, k, v)
-      data[k] = v
-      if k == 'Parent' and v and v.ClassName == 'Folder' then v.items[#v.items + 1] = o end
-      show()
-    end})
+local objects = 0
+local function childrenOf(target)
+  if target == nil then return nil end
+  if target == workspace or target == storage then return loose end
+  local kids = rawget(target, 'kids')
+  if kids then return kids end
+  for _, held in pairs(holders) do if held[1] == target then return held[2] end end
 end
-local function statFolder()
-  local items, data = {}, {Name = 'Folder'}
-  return setmetatable({}, {__metatable = 'locked',
+childrenOfRef = childrenOf
+local function adopt(thing, from, to)
+  local old = childrenOf(from)
+  if old then for i, o in ipairs(old) do if o == thing then table.remove(old, i) break end end end
+  local new = childrenOf(to)
+  if new then new[#new + 1] = thing end
+end
+local function object(class, defaults, extra, changed)
+  assert(objects < 1000, 'a game can create up to 1,000 objects')
+  objects = objects + 1
+  local data, kids, attributes = {Name = class}, {}, {}
+  for k, v in pairs(defaults or {}) do data[k] = v end
+  local changedSignal, fireChanged = signal()
+  local o = {kids = kids}
+  local methods = {
+    FindFirstChild = function(_, n) return find(kids, n) end,
+    WaitForChild = function(_, n) return find(kids, n) end,
+    FindFirstChildOfClass = function(_, c) for _, k in ipairs(kids) do if k.ClassName == c then return k end end end,
+    GetChildren = function() return {table.unpack(kids)} end,
+    IsA = function(_, c) return c == class end,
+    SetAttribute = function(_, n, v) attributes[n] = v end,
+    GetAttribute = function(_, n) return attributes[n] end,
+    Destroy = function(self) local from = data.Parent data.Parent = nil adopt(self, from, nil) if changed then changed(self, 'Parent', data) end end}
+  return setmetatable(o, {__metatable = 'locked', __tostring = function() return data.Name end,
     __index = function(_, k)
-      if k == 'ClassName' then return 'Folder' end
-      if k == 'items' then return items end
-      if data[k] then return data[k] end
-      for _, v in ipairs(items) do if v.Name == k then return v end end
-      if k == 'FindFirstChild' or k == 'WaitForChild' then return function(_, n) for _, v in ipairs(items) do if v.Name == n then return v end end end end
+      if k == 'ClassName' then return class end
+      if k == 'Changed' then return changedSignal end
+      if data[k] ~= nil then return data[k] end
+      if methods[k] then return methods[k] end
+      if extra and extra[k] ~= nil then return extra[k] end
+      return find(kids, k)
     end,
     __newindex = function(self, k, v)
+      if k == 'Parent' then adopt(self, data.Parent, v) end
       data[k] = v
-      if k == 'Parent' and v and data.Name == 'leaderstats' then
-        playerStats = self
-        v.leaderstats = self
-        for _, i in ipairs(items) do hset(0, 'Stat', i.Name, tostring(i.Value)) end
-      end
+      if changed then changed(self, k, data) end
+      if k == 'Value' then fireChanged(v) end
     end})
 end
+local function statShow(v)
+  if playerStats and v.Parent == playerStats and v.Value ~= nil then hset(0, 'Stat', v.Name, tostring(v.Value)) end
+end
+local function container(class)
+  return object(class, {}, nil, function(self, k, data)
+    if (k == 'Parent' or k == 'Name') and data.Parent and data.Name == 'leaderstats' and data.Parent ~= workspace and rawget(data.Parent, 'Character') then
+      playerStats = self
+      data.Parent.leaderstats = self
+      for _, v in ipairs(rawget(self, 'kids')) do statShow(v) end
+    end
+  end)
+end
+local VALUES = {IntValue = 0, NumberValue = 0, StringValue = '', BoolValue = false, ObjectValue = false, Vector3Value = v3(), Color3Value = Color3.new()}
 
-local Instance = {new = function(class)
-  if class == 'Folder' then return statFolder() end
-  if class == 'IntValue' or class == 'NumberValue' or class == 'StringValue' then return statValue(class) end
+local function partId(p)
+  for id, o in pairs(parts) do if o == p then return id end end
+end
+local function light(class)
+  local lit
+  return object(class, {Brightness = 2, Range = 30, Color = Color3.new(1, 1, 1), Enabled = true}, nil, function(_, k, data)
+    local id = data.Parent and partId(data.Parent)
+    if lit and lit ~= id then hset(lit, 'Light', string.lower(class), false) end
+    lit = id
+    if id then local c = data.Color hset(id, 'Light', string.lower(class), data.Enabled, data.Brightness, data.Range, c.R, c.G, c.B) end
+  end)
+end
+local function effect(class)
+  local on
+  return object(class, {Enabled = true}, nil, function(_, k, data)
+    local id = data.Parent and data.Enabled and partId(data.Parent) or nil
+    if on and on ~= id then hset(on, 'Effect', string.lower(class), false) end
+    on = id
+    if id then hset(id, 'Effect', string.lower(class), true) end
+  end)
+end
+local function explosion()
+  local done = false
+  return object('Explosion', {Position = v3(), BlastRadius = 8}, nil, function(_, k, data)
+    if k == 'Parent' and data.Parent and not done then
+      done = true
+      hset(0, 'Explode', data.Position.X, data.Position.Y, data.Position.Z, data.BlastRadius)
+    end
+  end)
+end
+local function sound()
+  local o
+  o = object('Sound', {SoundId = 'checkpoint'}, {Play = function() hset(0, 'Sound', tostring(o.SoundId)) end})
+  return o
+end
+local function event(class)
+  local heard, fire = signal()
+  local server, fireServer = signal()
+  return object(class, {}, {Event = heard, OnClientEvent = heard, OnServerEvent = server,
+    Fire = function(_, ...) fire(...) end,
+    FireClient = function(_, _, ...) fire(...) end,
+    FireAllClients = function(_, ...) fire(...) end,
+    FireServer = function(_, ...) fireServer(localPlayerRef, ...) end})
+end
+
+local function create(class)
+  if class == 'Part' or class == 'WedgePart' or class == 'SpawnLocation' then
+    local p = make(class == 'Part' and 'Part' or class) hset(last, 'New')
+    if class == 'WedgePart' then hset(last, 'Shape', 'wedge') end
+    return p
+  end
   if class == 'Frame' or class == 'TextLabel' or class == 'TextButton' then return gui(class) end
-  if class == 'ScreenGui' then return {ClassName = class} end
-  assert(class == 'Part', 'Instance.new cannot make a ' .. tostring(class) .. ' yet')
-  local p = make('Part') hset(last, 'New') return p
+  if VALUES[class] ~= nil then
+    return object(class, {Value = VALUES[class], Name = 'Value'}, nil, function(self) statShow(self) end)
+  end
+  if class == 'PointLight' or class == 'SpotLight' then return light(class) end
+  if class == 'Fire' or class == 'Smoke' or class == 'Sparkles' then return effect(class) end
+  if class == 'Explosion' then return explosion() end
+  if class == 'Sound' then return sound() end
+  if class == 'BindableEvent' or class == 'RemoteEvent' then return event(class) end
+  if class ~= 'Folder' and class ~= 'Model' and class ~= 'Configuration' and class ~= 'ScreenGui' then
+    hlog('warn', class .. ' can be made, but it does nothing in CoreX yet')
+  end
+  return container(class)
+end
+local Instance = {new = function(class, parent)
+  assert(type(class) == 'string' and #class > 0 and #class <= 40, 'Instance.new needs a class name')
+  local thing = create(class)
+  if parent then thing.Parent = parent end
+  return thing
 end}
 
+local camera = setmetatable({}, {__metatable = 'locked', __tostring = function() return 'Camera' end,
+  __index = function(_, k)
+    if k == 'FieldOfView' or k == 'CameraMode' or k == 'MinZoomDistance' or k == 'MaxZoomDistance' then
+      return (hget(0, k == 'CameraMode' and k or 'Camera' .. k))
+    end
+  end,
+  __newindex = function(t, k, v)
+    if k == 'FieldOfView' or k == 'CameraMode' or k == 'MinZoomDistance' or k == 'MaxZoomDistance' then hset(0, k == 'CameraMode' and k or 'Camera' .. k, v) else rawset(t, k, v) end
+  end})
 workspace = folder('Workspace', function()
   local all = {table.unpack(order)}
   for _, m in ipairs(loose) do all[#all + 1] = m end
   return all
-end, nil, {Gravity = true})
+end, {CurrentCamera = camera}, {Gravity = true})
 storage = folder('ReplicatedStorage', function() return loose end)
 
 -- the player
@@ -265,6 +374,7 @@ end, __newindex = function(_, k, v) if k == 'Position' then hset(0, 'Position', 
 local character = folder('Character', function() return {humanoid, root} end)
 rawset(root, 'Parent', character)
 local localPlayer = {PlayerGui = nil, Name = (hget(0, 'Name')), Character = character}
+localPlayerRef = localPlayer
 local added, fireAdded = signal()
 local players = folder('Players', function() return {localPlayer} end, {PlayerAdded = added,
   GetPlayerFromCharacter = function(_, c) if c == character then return localPlayer end end,
@@ -359,7 +469,7 @@ end
 local guiList = {}
 __guiClick = function(i) if guiList[i] then rawget(guiList[i], 'fire')() end end
 local playerGui = folder('PlayerGui', function() return guiList end)
-local scripts, holders = {}, {}
+local scripts = {}
 function __holder(id, object) holders[id] = {object, {}} end
 function __part(id, name) local p, children = part(id, name) holders[id] = {p, children} end
 function __script(kind, name, source, id)
@@ -499,5 +609,5 @@ function __died() fireDied() end
       stop() { dead = true; }
     };
   }
-  return { start };
+  return { start, prepare: source => expand(interpolate(source)) };
 })();
