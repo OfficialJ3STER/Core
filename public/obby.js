@@ -471,7 +471,7 @@ const Obby = (() => {
   const stats = new Map(); // leaderstats made by this game's scripts, for you
   const asked = new Set();
   function players() {
-    return [{ name: me, you: true, stage, kills }, ...[...others.values()].map(o => ({ name: o.name.replace(' ✔', ''), shown: o.name, stage: o.to ? o.to[6] : 0, kills: o.kills }))];
+    return [{ name: me, you: true, stage, kills }, ...[...others].map(([id, o]) => ({ id, name: o.name.replace(' ✔', ''), shown: o.name, stage: o.to ? o.to[6] : 0, kills: o.kills }))];
   }
   // the player list in the corner, with whatever stats this game has
   function board() {
@@ -487,7 +487,7 @@ const Obby = (() => {
     }));
   }
   function list() {
-    const rows = players(), box = $('obbyPlayers'), key = JSON.stringify([rows.map(x => x.name), [...asked]]);
+    const rows = players(), box = $('obbyPlayers'), key = JSON.stringify([rows.map(x => [x.name, Social.isMuted(x.id)]), [...asked]]);
     if (box.dataset.rows === key) return;
     box.dataset.rows = key;
     box.replaceChildren(...rows.map(x => {
@@ -505,6 +505,10 @@ const Obby = (() => {
           if (r && r.ok) { asked.add(x.name); list(); } else add.textContent = 'Could not add';
         };
         li.append(add);
+        const mute = document.createElement('button'); mute.textContent = Social.isMuted(x.id) ? 'Unmute' : 'Mute';
+        mute.title = 'Hide this player\'s chat and voice';
+        mute.onclick = () => { Social.toggleMute(x.id); list(); };
+        li.append(mute);
       }
       return li;
     }));
@@ -655,6 +659,7 @@ const Obby = (() => {
     ws.onmessage = e => {
       if (ws !== socket) return;
       const d = JSON.parse(e.data);
+      Social.message(d);
       // the server's clock keeps moving platforms in the same place for everyone
       if (d.t === 'welcome') { skew = d.now - Date.now(); myId = d.you; d.players.forEach(addOther); }
       else if (d.t === 'swing') { const o = others.get(d.id); if (o) o.swungAt = now(); }
@@ -675,7 +680,7 @@ const Obby = (() => {
     };
     ws.onclose = e => {
       if (ws !== socket) return;
-      [...others.keys()].forEach(removeOther);
+      [...others.keys()].forEach(removeOther); Social.lost();
       if (e.code === 4001) online = 'Signed in somewhere else';
       else if (e.code === 4003) online = 'This game was unpublished';
       else if (e.code === 4002) online = 'Server full, playing solo';
@@ -746,7 +751,7 @@ const Obby = (() => {
     acc += dt; last = ms;
     if (skew !== null) clock = (Date.now() + skew) / 1000 % 100000 - acc;
     while (acc >= STEP) { step(); acc -= STEP; }
-    drawOthers(dt); fly(dt); draw(); share(ms); hud(); if (menu) list();
+    drawOthers(dt); fly(dt); draw(); Social.frame(cam, model, others, 6 * BIG, 45 * BIG); share(ms); hud(); if (menu) list();
   }
 
   function resize() {
@@ -760,8 +765,15 @@ const Obby = (() => {
   function controls() {
     addEventListener('resize', resize);
     addEventListener('blur', release);
+    // typing in chat must not move your player
+    $('chatForm').onsubmit = e => { e.preventDefault(); Social.submit(); $('chatText').blur(); grab(); };
+    $('chatText').onfocus = () => { release(); unlock(); };
+    $('obbyListButton').onclick = () => { $('obbyListButton').blur(); const b = $('obbyBoard'); b.hidden = !b.hidden; $('obbyListButton').setAttribute('aria-pressed', !b.hidden); };
+    $('obbyCanvas').addEventListener('pointerdown', () => { if (document.activeElement === $('chatText')) $('chatText').blur(); });
     addEventListener('keydown', e => {
       if (!running) return;
+      if (e.target.id === 'chatText') { if (e.code === 'Escape') { e.preventDefault(); e.target.blur(); } return; }
+      if ((e.code === 'Slash' || e.key === '/') && !menu && !(level3 && level3.test)) { e.preventDefault(); return Social.open(); }
       if (e.code === 'Escape') {
         e.preventDefault();
         if (!e.repeat && performance.now() - unlockedAt > 300) showMenu(!menu);
@@ -786,7 +798,7 @@ const Obby = (() => {
 
     document.addEventListener('pointerlockchange', () => {
       // Esc frees the mouse before the page sees the key, so open the menu here
-      if (running && lock && !menu && !won && !document.pointerLockElement) { unlockedAt = performance.now(); showMenu(true); }
+      if (running && lock && !menu && !won && !document.pointerLockElement && document.activeElement !== $('chatText')) { unlockedAt = performance.now(); showMenu(true); }
     });
     addEventListener('mousemove', e => { if (running && !menu && document.pointerLockElement) turn(e.movementX, e.movementY); });
     $('obbyMenuButton').onclick = () => showMenu(!menu);
@@ -856,13 +868,18 @@ const Obby = (() => {
     $('obby').hidden = false; running = true; shiftLock(false); lockSetting(allowLock); tab('people'); showMenu(false); restart();
     model.rotation.y = Math.PI;
     if (custom() || remix) startScripts(); else { scripts = null; $('obbyLog').replaceChildren(); }
+    // no chat while testing your own game
+    const solo = !!(level3 && level3.test);
+    $('obbyPill').classList.toggle('solo', solo); $('obbyBoard').hidden = innerWidth <= 700; $('obbyListButton').setAttribute('aria-pressed', !$('obbyBoard').hidden);
+    Social.start(data => { if (!socket || socket.readyState !== 1) return false; socket.send(JSON.stringify(data)); return true; });
+    if (solo) $('chat').hidden = true;
     pitch = .4; dist = wanted = 11 * BIG; last = 0; acc = 0; clock = 0; sent = 0; connect(); resize(); frame = requestAnimationFrame(tick);
     return true;
   }
   function close() {
     guis.forEach(e => e.remove()); guis.clear();
     if (!running) return;
-    running = false; if (scripts) scripts.stop(); scripts = null; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; cancelAnimationFrame(frame); release(); disconnect(); $('obby').hidden = true;
+    running = false; if (scripts) scripts.stop(); scripts = null; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; cancelAnimationFrame(frame); release(); Social.stop(); disconnect(); $('obby').hidden = true;
     model.userData.shut.dispose();
     scene.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     onExit();

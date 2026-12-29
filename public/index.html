@@ -258,6 +258,39 @@ main{padding-bottom:76px}main.bleed{padding:0 0 60px}
 button.pill:hover{border-color:var(--link);color:var(--link)}
 #peek h2{padding:14px 16px 0}#peek .list{max-height:60vh;overflow:auto;padding:8px 16px}#peek .btn{margin:0 16px 14px}
 #peek .list button,#peek .list div{display:flex;align-items:center;gap:10px;width:100%;padding:6px 0;text-align:left;border-bottom:1px solid var(--line)}
+/* in-game bar, chat, bubbles and voice */
+.hud>#obbyMenuButton{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:#111216d9;flex:none}
+#obbyMenuButton img{width:28px;height:28px}
+#obbyPill{display:flex;gap:4px;height:46px;padding:0 8px;border-radius:23px;background:#111216d9;align-items:center;pointer-events:auto}
+#obbyPill button{position:relative;width:40px;height:38px;border:0;border-radius:19px;background:none;color:#fff;display:grid;place-items:center;padding:0;cursor:pointer}
+#obbyPill button:hover{background:#ffffff1f}
+#obbyPill svg,#chatForm svg,.talk svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#obbyPill.solo #chatToggle,#obbyPill.solo #micToggle{display:none}
+#chatToggle.unread::after{content:"";position:absolute;right:6px;top:6px;width:9px;height:9px;border-radius:50%;background:#ff5a5a}
+#micToggle:not(.off) .slash{display:none}
+#micToggle.talking{background:#2e9e45}
+#chat{position:absolute;z-index:4;left:calc(8px + env(safe-area-inset-left,0px));top:calc(68px + env(safe-area-inset-top,0px));width:min(440px,calc(100vw - 16px));height:min(250px,36vh);display:flex;flex-direction:column;padding:10px;border-radius:10px;background:#1b2130b8;color:#fff;font-size:14px;user-select:text;-webkit-user-select:text}
+#chatLines{flex:1;min-height:0;overflow-y:auto;overflow-wrap:anywhere;line-height:1.5}
+#chatLines .system{color:#c4c9d4;font-style:italic}
+#chatForm{display:flex;align-items:center;margin-top:6px;border:1px solid #ffffff55;border-radius:6px;background:#0b0d1299}
+#chatForm input{flex:1;min-width:0;background:none;border:0;color:#fff;font:inherit;padding:10px;outline:0}
+#chatForm:focus-within{border-color:#fff}
+#chatForm button{background:none;border:0;color:#c4c9d4;padding:6px 10px;cursor:pointer;line-height:0}
+#overheads{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2}
+.overhead{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;gap:8px;width:max-content;max-width:280px}
+.bubble{position:relative;background:#dfe4fbf2;color:#23262f;border-radius:10px;padding:7px 14px;font:16px/1.35 Merriweather,Georgia,serif;text-align:center;overflow-wrap:anywhere;max-width:280px}
+.bubble::after{content:"";position:absolute;left:50%;top:100%;margin-left:-6px;border:6px solid transparent;border-top-color:#dfe4fbf2;border-bottom:0}
+.talk{width:34px;height:34px;border-radius:50%;background:#2e9e45;color:#fff;display:grid;place-items:center;box-shadow:0 0 0 0 #2e9e4599;animation:talk 1s infinite}
+@keyframes talk{to{box-shadow:0 0 0 10px #2e9e4500}}
+#voiceAsk{position:absolute;z-index:31;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,92vw);padding:18px;border-radius:12px;background:#111216f2;color:#fff;text-align:center}
+#voiceAsk h2{color:#fff;margin:0 0 8px;font-size:18px}#voiceAsk p{margin:0 0 14px;font-size:14px}
+#voiceAsk button{font:inherit;margin:0 4px;padding:8px 18px;border-radius:8px;border:1px solid #ffffff44;background:none;color:#fff;cursor:pointer}
+#voiceAsk #voiceYes{background:#2e9e45;border-color:#2e9e45;font-weight:700}
+.hud{justify-content:flex-start}#obbyInfo:empty{display:none}
+#obbyLog{top:auto;bottom:150px}
+#obbyBoard{background:#1b2130b8;border-radius:10px}
+#obbyHotbar button{border-radius:10px;background:#111216d9}
+#obbyMenu>div{background:#1b2130f0}
 </style>
 </head>
 <body>
@@ -387,7 +420,15 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 <dialog id="peek" aria-labelledby="peekTitle"><h2 id="peekTitle"></h2><div class="list" id="peekList"></div><button class="btn alt" id="peekClose">Close</button></dialog>
 <div id="obby" hidden>
 <canvas id="obbyCanvas" aria-label="Sky Obby game"></canvas>
-<div class="hud"><button id="obbyMenuButton" aria-label="Menu" title="Menu"><img src="icon.svg" alt=""></button><span id="obbyInfo"></span></div>
+<div class="hud"><button id="obbyMenuButton" aria-label="Menu" title="Menu"><img src="icon.svg" alt=""></button><div id="obbyPill">
+<button id="obbyListButton" aria-label="Player list" title="Player list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+<button id="chatToggle" aria-label="Chat" title="Chat ( / )"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12h-6l-3 4-1-4H4z"/><path d="M8 8.5h8M8 12h5"/></svg></button>
+<button id="micToggle" class="off"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/><path class="slash" d="M4 3l16 18"/></svg></button>
+</div><span id="obbyInfo"></span></div>
+<div id="overheads" aria-hidden="true"></div>
+<section id="chat" aria-label="Chat"><div id="chatLines" role="log"></div>
+<form id="chatForm"><input id="chatText" maxlength="200" autocomplete="off" placeholder="To chat click here or press / key" aria-label="Chat message"><button aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4l18 8-18 8 3-8zM6 12h7"/></svg></button></form></section>
+<div id="voiceAsk" role="dialog" aria-label="Turn on voice chat" hidden><h2>Turn on voice chat?</h2><p>Players close to you will hear your mic. Voice connects straight between players, so someone with technical skills could see your internet (IP) address. If you're under 18, ask a parent first.</p><button id="voiceYes">Turn on</button><button id="voiceNo">Not now</button></div>
 <div id="obbyStick" aria-hidden="true"><div id="obbyKnob"></div></div>
 <button id="obbyJump">Jump</button>
 <button id="obbyAttack" hidden>Attack</button>
@@ -398,9 +439,9 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 <div id="obbyMenu" role="dialog" aria-label="Game menu" hidden><div>
 <div class="tabs"><button data-tab="people" aria-pressed="true">People</button><button data-tab="settings" aria-pressed="false">Settings</button><button data-tab="report" aria-pressed="false">Report</button><button data-tab="help" aria-pressed="false">Help</button></div>
 <ul id="obbyPlayers" class="page"></ul>
-<div id="obbySettings" class="page" hidden><button id="obbyShiftSetting"></button></div>
+<div id="obbySettings" class="page" hidden><button id="obbyShiftSetting"></button> <button id="voiceLeave" hidden>Leave voice chat</button></div>
 <div id="obbyReport" class="page" hidden><label for="repWho">Who?</label><select id="repWho"></select><label for="repWhy">Why?</label><select id="repWhy"><option>Bullying or harassment</option><option>Cheating</option><option>Inappropriate name or avatar</option><option>Inappropriate game content</option><option>Scam</option><option>Other</option></select><textarea id="repNote" maxlength="300" rows="3" placeholder="What happened?" aria-label="What happened?"></textarea><button id="repSend">Send report</button><p id="repStatus" role="status"></p></div>
-<div id="obbyHelp" class="page" hidden><p>Move: WASD or arrow keys</p><p>Jump: Space</p><p>Shift lock: Shift</p><p>Sword: 1 to take it out, click to swing</p><p>Menu: Esc</p></div>
+<div id="obbyHelp" class="page" hidden><p>Move: WASD or arrow keys</p><p>Jump: Space</p><p>Shift lock: Shift</p><p>Sword: 1 to take it out, click to swing</p><p>Chat: / then Enter</p><p>Voice: the mic button at the top</p><p>Menu: Esc</p></div>
 <div class="keys"><button id="obbyLeave">Leave (L)</button><button id="obbyReset">Reset (R)</button><button id="obbyResume">Resume (Esc)</button></div></div></div>
 <div id="obbyWin" hidden><h2>You finished!</h2><p id="obbyResult"></p><button class="btn" id="obbyAgain">Play again</button><button class="btn alt" id="obbyDone">Exit</button></div>
 </div>
@@ -410,6 +451,7 @@ button.pill:hover{border-color:var(--link);color:var(--link)}
 <script src="light.js"></script>
 <script src="vendor/fengari.js"></script>
 <script src="scripts.js"></script>
+<script src="social.js"></script>
 <script src="obby.js"></script>
 <script>
 const $=id=>document.getElementById(id);
