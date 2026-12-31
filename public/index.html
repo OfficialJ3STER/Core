@@ -429,6 +429,7 @@ i.custom::before,i.custom::after{display:none!important}
 <dialog id="peek" aria-labelledby="peekTitle"><h2 id="peekTitle"></h2><div class="list" id="peekList"></div><button class="btn alt" id="peekClose">Close</button></dialog>
 <div id="obby" hidden>
 <canvas id="obbyCanvas" aria-label="Sky Obby game"></canvas>
+<button id="obbyVR" hidden style="position:absolute;right:16px;bottom:128px;z-index:3;padding:12px 22px;border:0;border-radius:10px;background:#3a6fd8;color:#fff;font:700 16px system-ui,sans-serif;cursor:pointer">Enter VR</button>
 <div class="hud"><button id="obbyMenuButton" aria-label="Menu" title="Menu"><img src="icon.svg" alt=""></button><div id="obbyPill">
 <button id="obbyListButton" aria-label="Player list" title="Player list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
 <button id="chatToggle" aria-label="Chat" title="Chat ( / )"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v12h-6l-3 4-1-4H4z"/><path d="M8 8.5h8M8 12h5"/></svg></button>
@@ -463,6 +464,7 @@ i.custom::before,i.custom::after{display:none!important}
 <script src="scripts.js"></script>
 <script src="sound.js"></script>
 <script src="social.js"></script>
+<script src="vr.js"></script>
 <script src="obby.js"></script>
 <script>
 const $=id=>document.getElementById(id);
@@ -897,7 +899,8 @@ $('openObby').onclick=()=>{location.hash='#/games/sky-obby'};
 $('openSword').onclick=()=>{location.hash='#/games/sword-arena'};
 setInterval(()=>{if(user&&view==="game"&&!document.hidden&&!$('app').hidden)loadOnline()},5000);
 $('playObby').onclick=async()=>{
-  if(!inApp){openApp();$('getApp').hidden=false;return}
+  // headsets can't run the Windows app, so their browser is allowed to play
+  if(!inApp&&!VR.supported()){openApp();$('getApp').hidden=false;return}
   let level,remix;
   if(/^p\d+$/.test(gameId)){try{level=await api('/api/games/'+gameId)}catch(e){$('status').textContent=e.message;return}}
   else try{remix=(await api('/api/games/'+gameId)).parts||undefined}catch(e){}

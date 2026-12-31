@@ -8,7 +8,7 @@ const Obby = (() => {
   let built = [], touching = new Set(), scripts = null, health = 100;
   let source = [], unit = 1; // the parts scripts were built from, and CoreX units per game unit
   let renderer, sun, level3 = null, floorY = -20, scene, cam, model, solids, hazards, movers, spinners, checks, goal;
-  let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, frame, last, acc, clock;
+  let p, v, ground, coyote, buffer, stage, falls, time, won, running = false, last, acc, clock;
   let allowLock = true; // players can turn shift lock off in the menu
   try { allowLock = localStorage.getItem('core-shiftlock') !== '0'; } catch (e) {}
   function lockSetting(on) {
@@ -841,10 +841,12 @@ const Obby = (() => {
   }
   // Graphics: [sharpness, shadow detail]
   const GRAPHICS = { low: [.7, 0], medium: [1, 1024], high: [2, 2048] };
-  let graphics = 'high';
-  try { graphics = GRAPHICS[localStorage.getItem('core-graphics')] ? localStorage.getItem('core-graphics') : 'high'; } catch (e) {}
+  // a standalone headset is much slower than a PC, so it starts on Low
+  let graphics = /OculusBrowser|Quest/.test(navigator.userAgent) ? 'low' : 'high';
+  try { graphics = GRAPHICS[localStorage.getItem('core-graphics')] ? localStorage.getItem('core-graphics') : graphics; } catch (e) {}
   function applyGraphics() {
     const [sharp, shadow] = GRAPHICS[graphics];
+    if (VR.on()) return sun.shadows(shadow);
     renderer.setPixelRatio(graphics === 'low' ? sharp : Math.min(devicePixelRatio, sharp));
     renderer.setSize(innerWidth, innerHeight);
     sun.shadows(shadow);
@@ -867,11 +869,34 @@ const Obby = (() => {
     viewTool.quaternion.copy(cam.quaternion);
     viewTool.rotateY(Math.PI); viewTool.rotateX(tool.pose(now() - swungAt) + 1.1);
   }
+  // in a headset the view follows your head, and the character faces where you look
+  let skin = '#f2c14e';
+  function enterVR() {
+    VR.enter({ renderer, scene, cam, skin,
+      sharpness: () => GRAPHICS[graphics][0] > 1 ? 1 : GRAPHICS[graphics][0],
+      heading: () => yaw,
+      entered() { showMenu(false); shiftLock(false); },
+      exited() { pitch = .4; dist = wanted = closest(); if (running) { resize(); applyView(); applyGraphics(); } },
+      jump() { if (won) { restart(); } else buffer = .12; },
+      use: attack,
+      nextTool() { const n = loadout().length; if (n) equip(held >= n ? held : held + 1); }
+    }).catch(() => { $('obbyVR').textContent = "VR didn't start. Try again."; });
+  }
+  function drawVR(moving) {
+    const slot = dead ? 0 : held, tool = TOOLS[loadout()[slot - 1]];
+    yaw = VR.place(at, TALL * .88, TALL / 1.7, tool ? slot : 0, tool && tool.build, SCALE * .7);
+    model.rotation.y = yaw + Math.PI;
+    pose(model, moving, !ground && !won, 0);
+    sun.follow(p);
+    model.visible = false; $('obbyAim').hidden = true;
+    renderer.render(scene, cam);
+  }
   function draw() {
     const moving = !won && !dead && walking;
     at.copy(p);
     if (!dead && !won && before.distanceToSquared(p) < 4 * BIG * BIG) at.lerpVectors(before, p, Math.min(1, acc / STEP));
     model.position.copy(at);
+    if (VR.on()) return drawVR(moving);
     // turn smoothly toward where you're heading
     const face = (lock || first()) && !won ? yaw + Math.PI : moving ? Math.atan2(v.x, v.z) : model.rotation.y;
     model.rotation.y += Math.atan2(Math.sin(face - model.rotation.y), Math.cos(face - model.rotation.y)) * .25;
@@ -903,7 +928,7 @@ const Obby = (() => {
   }
   function tick(ms) {
     if (!running) return;
-    frame = requestAnimationFrame(tick);
+    VR.read(stick);
     const dt = Math.min(.1, (ms - (last || ms)) / 1000);
     acc += dt; last = ms;
     if (skew !== null) clock = (Date.now() + skew) / 1000 % 100000 - acc;
@@ -912,7 +937,7 @@ const Obby = (() => {
   }
 
   function resize() {
-    if (!running) return;
+    if (!running || VR.on()) return;
     const w = innerWidth, h = innerHeight;
     renderer.setSize(w, h); cam.aspect = w / h;
     cam.fov = w < h ? Math.min(110, view.fov + 15) : view.fov; cam.updateProjectionMatrix();
@@ -968,6 +993,7 @@ const Obby = (() => {
     $('obbyResume').onclick = () => showMenu(false);
     $('obbyReset').onclick = () => { showMenu(false); die(); };
     $('obbyLeave').onclick = close;
+    $('obbyVR').onclick = () => { $('obbyVR').blur(); enterVR(); };
     // drag anywhere on the world to turn the camera
     let look = null;
     const c = $('obbyCanvas');
@@ -1044,13 +1070,18 @@ const Obby = (() => {
     if (solo) $('chat').hidden = true;
     pitch = .4; dist = wanted = 11 * BIG; last = 0;
     const settings = custom() && level3.parts.find(d => d.shape === 'camera');
-    view = { fov: 60, minZoom: 0, maxZoom: 30 * BIG, mode: 'classic', ...(settings && { fov: settings.fov, minZoom: settings.minZoom, maxZoom: settings.maxZoom, mode: settings.mode }) }; acc = 0; clock = 0; sent = 0; connect(); resize(); applyView(); applyGraphics(); frame = requestAnimationFrame(tick);
+    view = { fov: 60, minZoom: 0, maxZoom: 30 * BIG, mode: 'classic', ...(settings && { fov: settings.fov, minZoom: settings.minZoom, maxZoom: settings.maxZoom, mode: settings.mode }) }; acc = 0; clock = 0; sent = 0; connect(); resize(); applyView(); applyGraphics();
+    skin = { ...look }.arms || '#f2c14e';
+    $('obbyVR').textContent = 'Enter VR'; $('obbyVR').hidden = true;
+    VR.ready.then(yes => { $('obbyVR').hidden = !yes; });
+    // the headset has its own frame timing, which this follows
+    renderer.setAnimationLoop(tick);
     return true;
   }
   function close() {
     guis.forEach(e => e.remove()); guis.clear();
     if (!running) return;
-    running = false; if (scripts) scripts.stop(); scripts = null; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; cancelAnimationFrame(frame); release(); Social.stop(); disconnect(); $('obby').hidden = true;
+    running = false; if (scripts) scripts.stop(); scripts = null; shiftLock(false); menu = false; debris.forEach(d => scene.remove(d.bit)); debris = []; VR.exit(); renderer.setAnimationLoop(null); release(); Social.stop(); disconnect(); $('obby').hidden = true;
     model.userData.shut.dispose();
     scene.traverse(o => { if (o.isMesh) { o.geometry.dispose(); if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
     onExit();
