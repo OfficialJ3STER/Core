@@ -5,7 +5,7 @@ const clean = require('./chat');
 const GAMES = ['sky-obby', 'sword-arena'];
 const MAX_PLAYERS = 20;
 
-module.exports = (server, currentUser, isPublished) => {
+module.exports = (server, currentUser, isPublished, teamUpgrade) => {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16384 });
   const rooms = new Map(GAMES.map(g => [g, new Map()]));
   const send = (ws, data) => { if (ws.readyState === 1) ws.send(JSON.stringify(data)); };
@@ -19,6 +19,11 @@ module.exports = (server, currentUser, isPublished) => {
       // Only our own pages may connect, otherwise another site could use a player's cookie
       const same = req.headers.origin && new URL(req.headers.origin).host === req.headers.host;
       const game = url.searchParams.get('game');
+      // CoreX's live line for Team Create
+      if (url.pathname === '/team' && same) {
+        const user = await currentUser(req);
+        return user ? teamUpgrade(req, socket, head, url, user) : socket.destroy();
+      }
       // app=1 is sent by the Windows app
       if (url.pathname !== '/ws' || !same || !(GAMES.includes(game) || await isPublished(game)) || url.searchParams.get('app') !== '1') return socket.destroy();
       const user = await currentUser(req);

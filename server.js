@@ -218,6 +218,7 @@ app.delete('/api/friends/:name', signedIn(async (req, res, me) => {
     await pool.query(`DELETE FROM friendships WHERE ${PAIR}`, [me.id, other.id]);
     // and they can no longer edit each other's projects
     await pool.query('DELETE FROM project_team t USING projects p WHERE p.id=t.project_id AND ((p.user_id=$1 AND t.user_id=$2) OR (p.user_id=$2 AND t.user_id=$1))', [me.id, other.id]);
+    team.reconnect();
   }
   res.json({});
 }));
@@ -725,5 +726,5 @@ const port = process.env.PORT || 3000;
 pool.query(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'))
   .then(syncAdmins)
   .then(syncOfficial)
-  .then(() => { mp = multiplayer(app.listen(port, () => console.log('Core running on port ' + port)), currentUser, async game => !!(publishedId(game) && await published(publishedId(game)))); })
+  .then(() => { mp = multiplayer(app.listen(port, () => console.log('Core running on port ' + port)), currentUser, async game => !!(publishedId(game) && await published(publishedId(game))), team.upgrade); })
   .catch(e => { console.error(e.message); process.exit(1); });

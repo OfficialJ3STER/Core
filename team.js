@@ -2,6 +2,7 @@
 // Each thing in a project has its own key. CoreX sends only what it changed, so people
 // working on different things never overwrite each other.
 const crypto = require('crypto');
+const { WebSocketServer } = require('ws');
 
 const KEY = /^[a-z0-9]{1,16}$/;
 const TEAM_MAX = 8;
@@ -46,7 +47,66 @@ module.exports = ({ app, pool, signedIn, cleanParts, projectId, findUser }) => {
     return list;
   });
 
+  // A live line to everyone who has a project open, so changes and movement show up at once
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 32768 });
+  const lines = new Map(); // project id -> open sockets
+  let joined = 0;
+  const send = (ws, data) => { if (ws.readyState === 1) ws.send(JSON.stringify(data)); };
+  const others = (id, ws) => [...(lines.get(id) || [])].filter(x => x !== ws);
+  const triple = v => Array.isArray(v) && v.length === 3 && v.every(n => Number.isFinite(n) && Math.abs(n) <= 3000);
+  const see = ws => ({ t: 'peer', id: ws.number, name: ws.name, color: ws.color, cam: ws.cam, sel: ws.sel });
+
+  async function upgrade(req, socket, head, url, user) {
+    const id = Number(url.searchParams.get('project')), client = url.searchParams.get('client');
+    if (!Number.isInteger(id) || id <= 0 || id >= 2147483647 || !KEY.test(client) || !await access(id, user.id)) return socket.destroy();
+    wss.handleUpgrade(req, socket, head, ws => {
+      if (!lines.has(id)) lines.set(id, new Set());
+      const room = lines.get(id);
+      if (room.size >= 24) return ws.close(4002, 'full');
+      // a random colour that nobody else here has
+      let color;
+      for (let tries = 0; tries < 20; tries++) {
+        color = Math.floor(Math.random() * 360);
+        if ([...room].every(x => Math.min(Math.abs(x.color - color), 360 - Math.abs(x.color - color)) > 35)) break;
+      }
+      Object.assign(ws, { number: ++joined, client, userId: user.id, name: user.username, color, cam: null, sel: [], heard: 0, alive: true });
+      room.forEach(x => { send(ws, see(x)); send(x, see(ws)); });
+      room.add(ws);
+      ws.on('pong', () => { ws.alive = true; });
+      ws.on('error', () => {});
+      ws.on('message', raw => {
+        let d;
+        try { d = JSON.parse(raw); } catch (e) { return; }
+        if (!d || typeof d !== 'object') return;
+        const now = Date.now();
+        if (now - ws.heard > 1000) { ws.heard = now; ws.count = 0; }
+        if (++ws.count > 60) return;
+        if (d.t === 'look') {
+          ws.cam = Array.isArray(d.cam) && d.cam.length === 5 && d.cam.every(n => Number.isFinite(n) && Math.abs(n) < 100000) ? d.cam : null;
+          ws.sel = Array.isArray(d.sel) ? d.sel.filter(k => KEY.test(k)).slice(0, 100) : [];
+          others(id, ws).forEach(x => send(x, see(ws)));
+        } else if (d.t === 'move' && Array.isArray(d.list) && d.list.length <= 100 &&
+            d.list.every(p => p && KEY.test(p.key) && triple(p.pos) && triple(p.size) && triple(p.rot))) {
+          // parts being dragged right now; the finished move is saved through sync
+          const list = d.list.map(p => ({ key: p.key, pos: p.pos, size: p.size, rot: p.rot }));
+          others(id, ws).forEach(x => send(x, { t: 'move', list }));
+        }
+      });
+      ws.on('close', () => {
+        room.delete(ws);
+        room.forEach(x => send(x, { t: 'gone', id: ws.number }));
+        if (!room.size && lines.get(id) === room) lines.delete(id);
+      });
+    });
+  }
+  setInterval(() => wss.clients.forEach(ws => {
+    if (!ws.alive) return ws.terminate();
+    ws.alive = false; ws.ping();
+  }), 15000).unref();
+
   const forget = id => rooms.delete(id);
+  // the team changed: everyone reconnects, and only people still on it get back in
+  const reconnect = () => lines.forEach(room => room.forEach(ws => ws.close(4004, 'team changed')));
 
   const team = async id => (await pool.query(
     'SELECT u.username FROM project_team t JOIN users u ON u.id=t.user_id WHERE t.project_id=$1 ORDER BY lower(u.username)', [id])).rows.map(r => r.username);
@@ -73,6 +133,7 @@ module.exports = ({ app, pool, signedIn, cleanParts, projectId, findUser }) => {
     if (!await load(id)) return res.status(409).json({ error: 'Save the project first.' });
     await pool.query('INSERT INTO project_team (project_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [id, other.id]);
     forget(id);
+    reconnect();
     res.json({});
   }));
 
@@ -82,8 +143,7 @@ module.exports = ({ app, pool, signedIn, cleanParts, projectId, findUser }) => {
     const other = await findUser(req.params.name);
     if (!can || !other || !(can.owner || other.id === me.id)) return res.status(404).json({ error: 'Project not found.' });
     await pool.query('DELETE FROM project_team WHERE project_id=$1 AND user_id=$2', [id, other.id]);
-    const room = rooms.get(id);
-    if (room) room.here.delete(other.id);
+    reconnect();
     res.json({});
   }));
 
@@ -91,12 +151,12 @@ module.exports = ({ app, pool, signedIn, cleanParts, projectId, findUser }) => {
   app.post('/api/projects/:id/sync', signedIn(async (req, res, me) => {
     const id = projectId(req), can = await access(id, me.id);
     if (!can) return res.status(404).json({ error: "You're no longer on this project." });
-    const { epoch, rev, client, ops, sel, cam } = req.body || {};
+    const { epoch, rev, client, ops } = req.body || {};
     if (!KEY.test(client) || !Array.isArray(ops) || ops.length > 1100 || !ops.every(o => o && KEY.test(o.key))) return res.status(400).json({ error: 'Bad request.' });
     if (!rooms.has(id)) {
       const list = await load(id);
       if (!list) return res.status(409).json({ error: 'Save the project first.' });
-      if (!rooms.has(id)) rooms.set(id, { epoch: newKey(), rev: 0, doc: new Map(list.map(p => [p.key, p])), log: [], here: new Map() });
+      if (!rooms.has(id)) rooms.set(id, { epoch: newKey(), rev: 0, doc: new Map(list.map(p => [p.key, p])), log: [] });
     }
     const room = rooms.get(id);
     const answer = await inTurn(id, async () => {
@@ -122,14 +182,13 @@ module.exports = ({ app, pool, signedIn, cleanParts, projectId, findUser }) => {
       if (rejected) out.rejected = true;
       return out;
     });
-    const now = Date.now();
-    room.here.set(me.id, { name: me.username, at: now, sel: Array.isArray(sel) ? sel.filter(k => KEY.test(k)).slice(0, 100) : [],
-      // where their camera is and which way it looks, so teammates can see them
-      cam: Array.isArray(cam) && cam.length === 5 && cam.every(n => Number.isFinite(n) && Math.abs(n) < 100000) ? cam : null });
-    room.here.forEach((p, user) => { if (now - p.at > 8000) room.here.delete(user); });
-    answer.here = [...room.here].filter(([user]) => user !== me.id).map(([, p]) => ({ name: p.name, sel: p.sel, cam: p.cam }));
+    // hand the change straight to everyone else, so they don't have to ask for it
+    if (ops.length && !answer.rejected) {
+      const changes = ops.map(o => ({ key: o.key, item: room.doc.get(o.key) || null }));
+      others(id).forEach(x => { if (x.client !== client) send(x, { t: 'changes', epoch: room.epoch, rev: answer.rev, changes }); });
+    }
     res.json(answer);
   }));
 
-  return { access, load, forget };
+  return { access, load, forget, upgrade, reconnect };
 };

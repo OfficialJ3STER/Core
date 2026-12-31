@@ -19,9 +19,16 @@ const Editor = (() => {
   const copy = list => list.map(x => ({ name: x.name, type: x.type, source: x.source }));
   function data(m) {
     const u = m.userData;
+    let { position, scale, rotation } = m;
+    if (m.parent && m.parent !== scene) {
+      const turn = new THREE.Quaternion();
+      position = new THREE.Vector3(); scale = new THREE.Vector3();
+      m.updateWorldMatrix(true, false); m.matrixWorld.decompose(position, turn, scale);
+      rotation = new THREE.Euler().setFromQuaternion(turn);
+    }
     return { key: u.key, name: m.name, shape: u.shape, color: '#' + m.material.color.getHexString(),
-      pos: round(m.position.toArray()), size: round(m.scale.toArray()),
-      rot: round([m.rotation.x, m.rotation.y, m.rotation.z].map(THREE.MathUtils.radToDeg)), grid: u.grid,
+      pos: round(position.toArray()), size: round(scale.toArray()),
+      rot: round([rotation.x, rotation.y, rotation.z].map(THREE.MathUtils.radToDeg)), grid: u.grid,
       ...(u.mat !== 'plastic' && { mat: u.mat }),
       ...(Parts.isLight(u.shape) && { brightness: u.brightness, range: u.range, angle: u.angle }),
       ...(u.id && { id: u.id }), ...(u.in !== 'workspace' && { in: u.in }), ...(u.collide === false && { collide: false }), ...(u.anchored === false && { anchored: false }),
@@ -186,6 +193,27 @@ const Editor = (() => {
     } else if (mode === 'scale' && the()) Parts.retile(sel[0]);
     pivot.updateMatrixWorld(true);
     outlines.children.forEach(o => o.update());
+    if (sel.length <= 100) api.onLive(sel.map(m => { const d = data(m); return { key: d.key, pos: d.pos, size: d.size, rot: d.rot }; }));
+  }
+  // move, turn or resize a part without rebuilding it
+  function reshape(m, d) {
+    const grown = m.scale.toArray().some((n, i) => Math.abs(n - d.size[i]) > .001);
+    m.position.fromArray(d.pos); m.scale.fromArray(d.size); m.rotation.set(...d.rot.map(THREE.MathUtils.degToRad));
+    if (grown) Parts.retile(m);
+    m.updateMatrixWorld(true);
+  }
+  // a teammate is dragging these; returns how they now read, so they aren't taken for my change
+  function preview(list) {
+    const now = new Map();
+    list.forEach(d => {
+      const m = parts.find(x => x.userData.key === d.key);
+      if (!m || (holding && sel.includes(m))) return;
+      reshape(m, d);
+      const text = JSON.stringify(data(m));
+      now.set(d.key, text); base.set(d.key, text);
+    });
+    if (now.size) outlines.children.forEach(o => o.update());
+    return now;
   }
   function drop() {
     holding = false;
@@ -223,7 +251,9 @@ const Editor = (() => {
       if (key === 'lighting') { const dark = !!item && item.mat === 'night'; if (dark !== night) { night = dark; relight(); } return; }
       if (key === 'camera') { view = item ? { fov: item.fov, minZoom: item.minZoom, maxZoom: item.maxZoom, mode: item.mode } : { ...CAMERA }; return; }
       const mesh = parts.find(m => m.userData.key === key), folder = folders.find(f => f.key === key), global = globals.find(g => g.key === key), ui = guis.find(g => g.key === key);
-      if (mesh) {
+      const rest = d => JSON.stringify({ ...d, pos: 0, size: 0, rot: 0 });
+      if (mesh && item && item.pos && rest(item) === rest(data(mesh))) reshape(mesh, item);
+      else if (mesh) {
         const m = item ? make(item) : null;
         if (m) parts.splice(parts.indexOf(m), 1);
         parts.splice(parts.indexOf(mesh), 1, ...(m ? [m] : []));
@@ -252,9 +282,8 @@ const Editor = (() => {
   }
   // teammates: a ball where each one is flying, an arrow where they're looking, their name on top
   const friends = new Map();
-  const COLOURS = [0xffb020, 0x4dd4ff, 0xff6fa5, 0x7ee06a, 0xc59cff, 0xff7a4d, 0xffe14d, 0x6f8cff];
-  function makeFriend(name) {
-    const colour = COLOURS[[...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 997, 0) % COLOURS.length];
+  function makeFriend(name, hue) {
+    const colour = new THREE.Color().setHSL(hue / 360, .85, .62);
     const holder = new THREE.Group(), body = new THREE.Group();
     const paint = new THREE.MeshBasicMaterial({ color: colour }), dark = new THREE.MeshBasicMaterial({ color: 0x17181b });
     const ball = new THREE.Mesh(new THREE.SphereGeometry(.8, 24, 16), paint);
@@ -286,16 +315,16 @@ const Editor = (() => {
     const here = new Set();
     others.forEach(p => {
       if (!p.cam) return;
-      here.add(p.name);
-      let f = friends.get(p.name);
+      here.add(p.id);
+      let f = friends.get(p.id);
       const [x, y, z, turned, tilted] = p.cam;
-      if (!f) { f = makeFriend(p.name); friends.set(p.name, f); scene.add(f.holder); f.holder.position.set(x, y, z); f.body.rotation.set(tilted, turned, 0, 'YXZ'); }
+      if (!f) { f = makeFriend(p.name, p.color); friends.set(p.id, f); scene.add(f.holder); f.holder.position.set(x, y, z); f.body.rotation.set(tilted, turned, 0, 'YXZ'); }
       f.to.set(x, y, z); f.turn.setFromEuler(new THREE.Euler(tilted, turned, 0, 'YXZ'));
       // glide between updates
-      const step = 1 - Math.exp(-12 * dt);
+      const step = 1 - Math.exp(-18 * dt);
       f.holder.position.lerp(f.to, step); f.body.quaternion.slerp(f.turn, step);
     });
-    friends.forEach((f, name) => { if (!here.has(name)) dropFriend(f, name); });
+    friends.forEach((f, id) => { if (!here.has(id)) dropFriend(f, id); });
   }
   // coloured boxes around what teammates have selected
   const marks = new Map();
@@ -570,26 +599,26 @@ const Editor = (() => {
     const script = (owner, x, depth) => row(x.name, x.type, depth, { drag: { script: x, owner }, selected: !!picked && picked.script === x, pick: () => pickScript(owner, x), toggle: () => pickScript(owner, x), open: () => api.onOpen(x) });
     const inside = (key, depth) => {
       folders.filter(f => f.in === key).forEach(f => {
-        row(f.name, f.tool ? 'tool' : 'folder', depth, { id: f.id, drag: { folder: f }, drop: f.id, selected: !!picked && picked.folder === f, pick: () => { select([]); picked = { folder: f }; api.onChange(); }, add: f.tool ? TOOL_LIST : ALL, insert: type => insert(type, f.id) });
+        row(f.name, f.tool ? 'tool' : 'folder', depth, { fold: f.key, id: f.id, drag: { folder: f }, drop: f.id, selected: !!picked && picked.folder === f, pick: () => { select([]); picked = { folder: f }; api.onChange(); }, add: f.tool ? TOOL_LIST : ALL, insert: type => insert(type, f.id) });
         inside(f.id, depth + 1);
       });
       parts.filter(m => m.userData.in === key).forEach(m => {
-        row(m.name, m.userData.shape, depth, { drop: { part: m }, drag: { part: m }, selected: sel.includes(m), pick: () => select(m), toggle: () => toggle(m), add: SCRIPT_LIST, insert: type => addScript(type, m) });
+        row(m.name, m.userData.shape, depth, { fold: m.userData.key, drop: { part: m }, drag: { part: m }, selected: sel.includes(m), pick: () => select(m), toggle: () => toggle(m), add: SCRIPT_LIST, insert: type => addScript(type, m) });
         m.userData.scripts.forEach(x => script(m, x, depth + 1));
         if (m.userData.id) inside(m.userData.id, depth + 1);
       });
       globals.filter(g => g.in === key).forEach(g => script(null, g, depth));
     };
-    const holder = (name, key) => { row(name, 'root', 0, { drop: key, add: ALL, insert: type => insert(type, key) }); inside(key, 1); };
+    const holder = (name, key) => { row(name, key, 0, { fold: key, drop: key, add: ALL, insert: type => insert(type, key) }); inside(key, 1); };
     holder('Workspace', 'workspace');
     row('Lighting', 'lighting', 0, { selected: !!picked && !!picked.lighting, pick: () => { select([]); picked = { lighting: true }; api.onChange(); } });
     row('Camera', 'camera', 0, { selected: !!picked && !!picked.camera, pick: () => { select([]); picked = { camera: true }; api.onChange(); } });
     holder('ReplicatedStorage', 'replicated');
     holder('ServerScriptService', 'server');
-    row('StarterGui', 'root', 0, { add: [...GUI_LIST, 'localscript'], insert: type => insert(type, 'startergui') });
+    row('StarterGui', 'startergui', 0, { fold: 'startergui', add: [...GUI_LIST, 'localscript'], insert: type => insert(type, 'startergui') });
     guis.forEach(g => row(g.name, g.shape, 1, { selected: !!picked && picked.gui === g, pick: () => { select([]); picked = { gui: g }; drawGui(); api.onChange(); } }));
     globals.filter(g => g.in === 'startergui').forEach(g => script(null, g, 1));
-    row('StarterPack', 'root', 0, { drop: 'starterpack', add: ['tool'], insert: type => insert(type, 'starterpack') });
+    row('StarterPack', 'starterpack', 0, { fold: 'starterpack', drop: 'starterpack', add: ['tool'], insert: type => insert(type, 'starterpack') });
     inside('starterpack', 1);
     return rows;
   }
@@ -628,7 +657,7 @@ const Editor = (() => {
   }
   const api = {
     capture, place, move, settings,
-    onChange() {}, onApplied() {}, apply,
+    onChange() {}, onApplied() {}, onLive() {}, apply, preview,
     busy: () => holding,
     selectedKeys: () => sel.map(m => m.userData.key),
     others(list) { others = list; },

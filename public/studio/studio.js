@@ -131,6 +131,11 @@ const ICONS = {
   frame: svg('<path d="M2 3h12v10H2z" opacity=".7"/>', '#8fb8ff'), textlabel: svg('<path d="M3 3h10v3H9v7H7V6H3z"/>', '#e6e7ea'), textbutton: svg('<rect x="1" y="5" width="14" height="7" rx="3"/>', '#4da3ff'),
   terrain: svg('<path d="M0 14l5-9 3 5 2-3 6 7z"/>', '#6cc24a'),
   folder: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
+  workspace: svg('<circle cx="8" cy="8" r="7"/><path d="M1 8h14M8 1c-5 4-5 10 0 14M8 1c5 4 5 10 0 14" fill="none" stroke="#17181b" stroke-width="1.2"/>', '#5cc8ff'),
+  replicated: svg('<path d="M5 1h10v10h-3V4H5z" opacity=".55"/><rect x="1" y="5" width="10" height="10" rx="1.5"/><path d="M3.5 10h5M6 7.5v5" stroke="#17181b" stroke-width="1.4"/>', '#ff9d6b'),
+  server: svg('<rect x="1" y="2" width="14" height="5" rx="1.2"/><rect x="1" y="9" width="14" height="5" rx="1.2"/><path d="M3.5 4.500h2M3.5 11.500h2" stroke="#17181b" stroke-width="1.6"/>', '#8fd27a'),
+  startergui: svg('<rect x="1" y="2" width="14" height="12" rx="1.5"/><path d="M1 5.500h14" stroke="#17181b" stroke-width="1.2"/><path d="M4 8h8v3H4z" fill="#17181b"/>', '#c59cff'),
+  starterpack: svg('<path d="M5 4V3c0-2.500 6-2.500 6 0v1h-1.500V3c0-.8-3-.8-3 0v1z"/><rect x="3" y="4" width="10" height="11" rx="3"/><path d="M5 9h6v3H5z" fill="#17181b"/>', '#ff7f9f'),
   camera: svg('<rect x="1" y="4" width="10" height="8" rx="1.5"/><path d="M11 8l4-3v6z"/>', '#9fb4ff'),
   tool: svg('<path d="M11 1h4v4l-7 7-4-4z"/><path d="M3 9l4 4-2 2-4-4z" opacity=".6"/>', '#ffb020'),
   root: svg('<path d="M1 3h5l2 2h7v9H1z"/>', '#e0b45c'),
@@ -170,20 +175,29 @@ function number(d, key, label) {
   return [el('span', '', label), cell(input('number', d[key], label, x => Number.isFinite(Number(x)) && x !== '' ? Editor.change(key, Number(x)) : panels()))];
 }
 let shown = '';
+const folded = new Set(); // closed rows in the Explorer
 function panels() {
-  const rows = Editor.tree(), sig = JSON.stringify(rows);
+  const rows = Editor.tree(), sig = JSON.stringify([rows, [...folded]]);
   // only rebuild the Explorer when it changed, so double-clicking a row works
   if (sig !== shown) {
     shown = sig;
     closeMenu();
+    let hide = Infinity; // rows deeper than a closed one aren't shown
     $('tree').replaceChildren(...rows.map((r, i) => {
+      if (r.depth > hide) return '';
+      hide = folded.has(r.fold) ? r.depth : Infinity;
       const line = el('div', 'row'), name = iconed(el('button', 'name'), r.kind, r.name);
       line.dataset.row = i; line.draggable = !!r.drag; line.setAttribute('aria-selected', !!r.selected);
-      name.style.paddingLeft = 10 + r.depth * 16 + 'px'; name.setAttribute('aria-pressed', !!r.selected);
-      line.append(name);
+      name.setAttribute('aria-pressed', !!r.selected);
+      // things with something inside get an arrow that opens and closes them
+      const inside = rows[i + 1] && rows[i + 1].depth > r.depth;
+      const arrow = el(inside ? 'button' : 'span', 'fold', inside ? (folded.has(r.fold) ? '▸' : '▾') : '');
+      arrow.style.marginLeft = 4 + r.depth * 16 + 'px';
+      if (inside) { arrow.title = (folded.has(r.fold) ? 'Open ' : 'Close ') + r.name; arrow.setAttribute('aria-label', arrow.title); arrow.setAttribute('aria-expanded', !folded.has(r.fold)); }
+      line.append(arrow, name);
       if (r.add) { const plus = el('button', 'plus', '+'); plus.title = 'Insert into ' + r.name; plus.setAttribute('aria-label', plus.title); line.append(plus); }
       return line;
-    }));
+    }).filter(Boolean));
   }
   document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === Editor.mode()));
   $('state').textContent = Team.on() ? (Editor.dirty() ? 'Sharing changes…' : 'Saved for the team') : Editor.dirty() ? '● Unsaved changes' : 'Saved';
@@ -245,6 +259,7 @@ $('tree').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const i = Number(b.parentNode.dataset.row), row = Editor.tree()[i];
   if (b.className === 'plus') return openMenu(row, b);
+  if (b.className === 'fold') { folded.has(row.fold) ? folded.delete(row.fold) : folded.add(row.fold); return panels(); }
   if (e.ctrlKey || e.metaKey || e.shiftKey) { if (row.toggle) row.toggle(); return; }
   const twice = lastClick.row === i && Date.now() - lastClick.at < 500;
   lastClick = { row: i, at: Date.now() };
@@ -256,7 +271,7 @@ function openMenu(row, near) {
   search.placeholder = 'Search'; search.setAttribute('aria-label', 'Search things to insert');
   const fill = () => list.replaceChildren(...row.add.filter(t => TYPES[t].toLowerCase().includes(search.value.trim().toLowerCase())).map(t => {
     const b = iconed(el('button'), t, TYPES[t]);
-    b.onclick = () => { closeMenu(); closeCode(); row.insert(t); };
+    b.onclick = () => { closeMenu(); closeCode(); folded.delete(row.fold); row.insert(t); };
     return b;
   }));
   search.oninput = fill;
@@ -333,7 +348,7 @@ function closeCode() {
   if (!editing) return;
   editing = null; $('code').hidden = true; Editor.commit(); $('canvas').focus();
 }
-$('source').oninput = () => { editing.source = $('source').value; paint(); hint(); check(); $('state').textContent = Team.on() ? 'Sharing changes…' : '● Unsaved changes'; };
+$('source').oninput = () => { editing.source = $('source').value; paint(); hint(); check(); $('state').textContent = Team.on() ? 'Sharing changes…' : '● Unsaved changes'; Team.poke(150); };
 $('source').onkeydown = e => {
   const s = e.target;
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); Editor.commit(); save(); }
@@ -352,7 +367,8 @@ $('codeClose').onclick = closeCode;
 Editor.onOpen = openCode;
 Editor.onReload = () => { editing = null; $('code').hidden = true; };
 Editor.onNotice = text => print('warn', text);
-Editor.onChange = panels;
+Editor.onChange = () => { panels(); if (Team.on() && Editor.dirty()) Team.poke(); };
+Editor.onLive = list => Team.live(list);
 Editor.onSave = save;
 // a teammate changed things, so keep the open script up to date
 Editor.onApplied = moved => {
